@@ -20,9 +20,9 @@ def hazards_at(world):
     }
 
 
-def dash_choices(world, mouse, enemies, reserved):
+def dash_choices(world, mouse, enemies, reserved, protect_cargo=True):
     """Possible end cells for one mouse, using only its personal field of view."""
-    if mouse.get("dashCooldown") or money(mouse):
+    if mouse.get("dashCooldown") or (protect_cargo and money(mouse)):
         return []
     facing = DIRECTIONS.get(mouse.get("facing"))
     if not facing:

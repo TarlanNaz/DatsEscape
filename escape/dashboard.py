@@ -40,7 +40,8 @@ class Tracker:
         files = list(folder.glob("entity-*-*.json"))
         if not files:
             return {}
-        newest = max(files, key=lambda p: p.stat().st_mtime_ns)
+        # The recorder assigns increasing numeric aliases to successive rounds.
+        newest = max(files, key=lambda p: (int(p.stem.split("-")[1]), p.name))
         prefix = newest.stem.rsplit("-", 1)[0]
         if self.prefix != (folder, prefix):
             self.prefix = folder, prefix
@@ -77,6 +78,7 @@ class Tracker:
                 if line.startswith(f"turn={self.last} "):
                     stats = dict(re.findall(r"(\w+)=(\d+)", line))
                     stats["result"] = line.split()[1]
+                    stats["strategy"] = "patrol" if "strategy=patrol" in line else "collect"
                     break
         return dict(**self.cache, stats=stats, cells=list(self.floor), walls=list(self.walls),
                     exits=list(self.exits), hazards=list(self.traps))

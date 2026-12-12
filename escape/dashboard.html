@@ -27,7 +27,7 @@ aside{padding:18px}.mouse{display:block;width:100%;text-align:left;background:tr
 <div class="flex"><a href="https://gamethon.datsteam.dev/datsescape/stats" target="_blank" rel="noreferrer">Таблица игры ↗</a><a href="https://github.com/TarlanNaz/DatsEscape/pull/3" target="_blank" rel="noreferrer">Код ↗</a></div></header>
 <section class="metrics" id="metrics"></section>
 <div class="grid"><section class="panel">
-<div class="tools"><h2 id="title">Лабиринт</h2><div class="flex">
+<div class="tools"><div class="flex"><h2 id="title">Лабиринт</h2><small id="mode"></small></div><div class="flex">
 <button id="team" class="active">Отряд</button><button id="all">Вся карта</button><button id="minus" aria-label="Отдалить">−</button><button id="plus" aria-label="Приблизить">+</button><button id="pause">Пауза</button></div></div>
 <canvas id="map" aria-label="Исследованная часть лабиринта"></canvas>
 <div class="legend" id="legend"></div>
@@ -86,12 +86,13 @@ function render(){
  $('live').textContent=paused?'Просмотр на паузе':age>8?'Нет свежих ходов':'В игре'
  $('live').style.color=paused||age>8?'#efba66':'#71dfb2'
  $('title').textContent='Лабиринт  '+f.size.join(' × ')
+ $('mode').textContent=s.strategy==='patrol'?'Внешнее кольцо':s.strategy==='collect'?'Сбор и эвакуация':''
  const cargo=m.reduce((sum,t)=>sum+(t.pocket?.coins||0),0)
  $('metrics').innerHTML=[['Ход',f.turnNo],['В отряде',m.length],['Монет при себе',cargo],['Шагов',s.steps],['Клеток открыто',data.cells.length],['Клеток выхода',data.exits.length]].map(([k,v])=>'<div class="metric"><small>'+k+'</small><div class="num">'+fmt(v)+'</div></div>').join('')
  if(!m.some(t=>t.id===selected)&&mode==='follow')mode='team'
  $('mice').innerHTML=m.map(t=>'<button class="mouse '+(mode==='follow'&&t.id===selected?'active':'')+'" data-num="'+t.num+'"><div class="row"><strong><i class="mark" style="background:'+color(t)+'"></i>Мышь '+t.num+'</strong><span>'+t.hp+' HP</span><b>● '+(t.pocket?.coins||0)+'</b></div><div class="hp"><div style="background:'+(t.hp<51?'#ff8e64':color(t))+';width:'+t.hp+'%"></div></div><small>'+t.position.join(', ')+'　·　Скорость '+t.speed+'　·　Сыр '+(t.pocket?.cheese||0)+'</small></button>').join('')||'<p class="muted">Ожидание отряда</p>'
  const results={accepted:'Принята',wait:'Ожидание',unknown:'Нет подтверждения',late:'Поздно',duplicate:'Уже в очереди',rejected:'Отклонена',invalid_plan:'Проверка не пройдена'}
- $('summary').innerHTML=[['Команда',results[s.result]||'–'],['Сверено действий',fmt(s.checked)],['Маршрутов прервано',fmt(s.cut)],['Потерь',fmt(s.dead)],['Пропущено ходов',fmt(s.missed)]].map(([k,v])=>'<div class="row"><span class="muted">'+k+'</span><strong>'+v+'</strong></div>').join('')
+ $('summary').innerHTML=[['Команда',results[s.result]||'–'],['Сверено действий',fmt(s.checked)],['Отправлено рывков',fmt(s.dashes)],['Отзывов отряда',fmt(s.recalls)],['Маршрутов прервано',fmt(s.cut)],['Погибло мышей',fmt(s.dead)],['Пропущено ходов',fmt(s.missed)]].map(([k,v])=>'<div class="row"><span class="muted">'+k+'</span><strong>'+v+'</strong></div>').join('')
  $('foot').textContent='Снимок в '+new Date(data.stamp*1000).toLocaleTimeString('ru-RU')+'   ·   Линии соединяют позиции в конце ходов. Монеты в карманах ещё не сданы.'
  draw()
 }

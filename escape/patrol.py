@@ -1,0 +1,145 @@
+"""An alternative for rounds where traps dominate the approach to the centre."""
+
+from collections import deque
+from itertools import combinations
+from math import hypot
+
+from .strategy import dash_choices, distance, hazards_at, money
+from .world import DIRECTIONS, neighbors
+
+
+def group_dash(world, mice, enemies, reserved):
+    # Score combinations, including partial damage when a second mouse can
+    # follow next turn. Do not spend two commands on the same landing cell.
+    possible = {}
+    for mouse in mice:
+        for foe, damage, end, cmd in dash_choices(world, mouse, enemies, reserved, protect_cargo=False):
+            options = possible.setdefault(foe["id"], (foe["hp"], {}))[1]
+            if end not in options or len(cmd["path"]) < len(options[end][1]["path"]):
+                options[end] = damage, cmd
+    offers = []
+    for foe_id, (hp, choices) in possible.items():
+        for count in range(1, len(choices) + 1):
+            for subset in combinations(choices.items(), count):
+                damage = sum(pair[0] for _, pair in subset)
+                used = sum(len(pair[1]["path"]) - 1 for _, pair in subset)
+                if damage >= hp:
+                    rank = (1, -count, min(damage - hp, 10), -used)
+                else:
+                    rank = (0, damage / hp, damage, -used)
+                offers.append((rank, foe_id, subset))
+    hits, targeted = {}, set()
+    for rank, foe_id, subset in sorted(offers, key=lambda x: x[0], reverse=True):
+        if foe_id in targeted:
+            continue
+        if any(cmd["id"] in hits or (end in reserved and end != world.previous[cmd["id"]])
+               for end, (_, cmd) in subset):
+            continue
+        targeted.add(foe_id)
+        for end, (_, cmd) in subset:
+            hits[cmd["id"]] = cmd
+            reserved.add(end)
+    return hits
+
+
+def position(world, m, foes, reserved, directions, ring, center):
+    start = tuple(m["position"])
+    cx, cy = center
+    rx, ry = start[0] - cx, start[1] - cy
+    length = max(1, hypot(rx, ry))
+    tx, ty = -ry / length, rx / length
+    danger = hazards_at(world)
+    budget = m["speed"]
+    nearby = sorted((e for e in foes if e.get("immunityTurns", 0) <= 2
+                     and distance(e["position"], start) <= budget + 15),
+                    key=lambda e: (e.get("immunityTurns", 0), e["hp"] / 12 + distance(start, e["position"])))
+    target = nearby[0] if nearby else None
+    # Enumerate final headings explicitly. A shortest path to an endpoint can
+    # face away from the useful part of the corridor.
+    queue = deque([(start, [])])
+    visited = {start}
+    best = None
+    best_value = -float("inf")
+    while queue:
+        p, path = queue.popleft()
+        if len(path) >= budget:
+            continue
+        for direction, q in zip(("right", "down", "left", "up"), neighbors(p)):
+            if q not in world.floor or q in danger:
+                continue
+            if q not in visited:
+                visited.add(q)
+                queue.append((q, path + [list(q)]))
+            if q in reserved or q in world.enemies:
+                continue
+            x, y = q
+            dx, dy = DIRECTIONS[direction]
+            deviation = abs(hypot(x - cx, y - cy) - ring)
+            progress = (x - start[0])*tx + (y - start[1])*ty
+            forward = dx*tx + dy*ty
+            value = -4 * max(0, deviation - 1.25) - .55 * deviation
+            if length > ring + 2.5:
+                value -= 3 * deviation
+            if target:
+                ex, ey = target["position"]
+                dist = abs(x - ex) + abs(y - ey)
+                ahead = (ex - x) * dx + (ey - y) * dy
+                aligned = direction == target["facing"]
+                value += -1.7 * abs(dist - 4) + (9 if ahead >= 0 else -8)
+                value += (5 if aligned else 0) - 6 * directions.count(direction)
+                if ahead > 0:
+                    value += 2
+                if m.get("dashCooldown", 0) > 1:
+                    value += .65 * progress - max(0, 6 - dist)
+            else:
+                value += 1.5 * progress + 3.5 * forward
+            value -= min(4, world.visits[q]) * 1.5
+            if q in world.cheese and not (m.get("pocket") or {}).get("cheese"):
+                value += 16
+            elif q in world.bags and world.visits[q] == 0:
+                value += 8
+            if value > best_value:
+                best = (q, path + [list(q)], direction)
+                best_value = value
+    if best is None or (length > ring + 2.5 and best_value < -28):
+        # The squad can spawn looking directly at the outside wall.
+        toward = min(DIRECTIONS, key=lambda k: DIRECTIONS[k][0]*rx + DIRECTIONS[k][1]*ry)
+        if m["facing"] != toward:
+            return {"facing": toward}
+        if best is None:
+            return {}
+    end, path, direction = best
+    reserved.add(end)
+    directions.append(direction)
+    return {"path": path}
+
+
+def patrol(world, arena):
+    from .strategy import plan
+    mice = arena.get("mice") or []
+    enemies = arena.get("enemy") or []
+    center = tuple((n - 1) / 2 for n in world.size)
+    ring = min(center) - 17.5
+    # A mid-round strategy switch must not send a deep carrier back to spawn.
+    if not mice or ring < 40 or all(hypot(m["position"][0] - center[0], m["position"][1] - center[1])
+                                    < ring - 21 for m in mice):
+        return plan(world, arena)
+    reserved = set(world.previous.values())
+    hits = group_dash(world, mice, enemies, reserved)
+    body = {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": []}
+    if (len(mice) <= 2 and world.party_age > 10 and not hits
+            and not any(money(m) >= 3 for m in mice)):
+        return dict(body, recall=True)
+    directions = []
+    for m in sorted(mice, key=lambda m: m.get("dashCooldown", 0)):
+        if m["id"] in hits:
+            body["mice"].append(hits[m["id"]])
+            continue
+        if (m["hp"] <= 50 and (m.get("pocket") or {}).get("cheese")
+                and tuple(m["position"]) not in world.balls):
+            action = {"heal": 1}
+        else:
+            action = position(world, m, enemies, reserved, directions, ring, center)
+        if action:
+            body["mice"].append({"id": m["id"], **action})
+    return body

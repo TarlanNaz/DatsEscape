@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .api import RateLimit
 from .strategy import plan, money
+from .patrol import patrol
 from .world import World, DIRECTIONS, neighbors
 
 
@@ -96,7 +97,8 @@ def save_frame(folder, a, names):
 
 
 class Bot:
-    def __init__(self, client, *, dry_run=False, record=None, emit=print, resume=None):
+    def __init__(self, client, *, dry_run=False, record=None, emit=print, resume=None,
+                 strategy="collect", mode_file=None):
         self.client = client
         self.dry_run = dry_run
         self.record = record
@@ -107,6 +109,8 @@ class Bot:
         self.need_logs = False
         self.reported = set()
         self.resume = Path(resume) if resume else None
+        self.strategy = strategy
+        self.mode_file = Path(mode_file) if mode_file else None
 
     def recover(self, arena):
         """Recover static observations after an explicit same-round restart."""
@@ -191,7 +195,14 @@ class Bot:
                 if mid in world.previous and expected[mid] and world.previous[mid] != expected[mid][-1]:
                     self.stats["off_target"] += 1
         self.stats["frames"] += 1
-        body = plan(world, a)
+        if self.mode_file:
+            try:
+                choice = self.mode_file.read_text(encoding="utf-8-sig").strip()
+                if choice in ("collect", "patrol"):
+                    self.strategy = choice
+            except (OSError, UnicodeError):
+                pass
+        body = (patrol if self.strategy == "patrol" else plan)(world, a)
         if self.dry_run:
             self.emit(json.dumps(body))
             result = "preview"
@@ -225,7 +236,7 @@ class Bot:
                   f"cut={self.stats['cut']} missed={self.stats['missed']} "
                   f"dead={self.stats['dead']} checked={self.stats['checked']} "
                   f"dashes={self.stats['dashes']} heals={sum('heal' in m for m in body['mice'])} "
-                  f"recalls={self.stats['recalls']}")
+                  f"recalls={self.stats['recalls']} strategy={self.strategy}")
         return next_read
 
     def run(self, turns=0, stop=None, until=None):
