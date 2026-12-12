@@ -71,7 +71,7 @@ def valid_commands(a, body):
     return len(set(ends.values())) == len(ends)
 
 
-def save_frame(folder, a, names):
+def save_frame(folder, a, names, *, accepted_paths=None):
     # Use a whitelist. Logs and raw HTTP responses never enter the recording.
     snapshot = {k: a[k] for k in (
         "turnNo", "size", "nextTurnIn", "evacuationCells", "walls", "cells",
@@ -92,6 +92,11 @@ def save_frame(folder, a, names):
             if "seenBy" in obj:
                 item["seenBy"] = [alias(i) for i in obj["seenBy"] or []]
             snapshot[key].append(item)
+    if accepted_paths:
+        # World.remember already strips the dash target. Never store raw commands.
+        paths = {alias(mid): path for mid, path in accepted_paths.items() if path}
+        if paths:
+            snapshot["acceptedPaths"] = paths
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{snapshot['roundId']}-{a['turnNo']:06}.json"
@@ -130,12 +135,19 @@ class Bot:
         restored = World()
         for path in sorted(folder.glob(last["roundId"] + "-*.json")):
             snap = json.loads(path.read_text(encoding="utf-8"))
-            restored.observe(snap)
+            consecutive = snap["turnNo"] == restored.turn + 1
+            recorded = restored.previous_paths if consecutive else {}
+            balls = restored.balls if consecutive else set()
+            restored.observe_recording(snap)
+            # Legacy frames have no route. Don't override the path check or
+            # turn a known ball hit into a permanent hatch on the map.
             for m in snap.get("moves", []):
-                if m.get("reason") == "trap":
+                if (m.get("reason") == "trap" and m["mouseId"] not in recorded
+                        and tuple(m["position"]) not in balls):
                     restored.traps[tuple(m["position"])] = snap["turnNo"] - 1
         restored.round_id = arena["roundId"]
         restored.previous.clear()
+        restored.previous_paths.clear()
         self.world = restored
         log = folder.with_suffix(".log")
         if log.exists():
@@ -230,7 +242,8 @@ class Bot:
         self.stats[result] += 1
         if self.record:
             try:
-                save_frame(self.record, a, self.names)
+                save_frame(self.record, a, self.names,
+                           accepted_paths=world.previous_paths if result == "accepted" else None)
             except OSError:
                 self.emit("recording disabled: write failed")
                 self.record = None

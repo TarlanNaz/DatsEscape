@@ -38,7 +38,7 @@ def main():
         files = sorted(args.replay.glob("*.json")) if args.replay.is_dir() else [args.replay]
         for file in files:
             frame = json.loads(file.read_text(encoding="utf-8-sig"))
-            if world.observe(frame):
+            if world.observe_recording(frame):
                 body = (patrol(world, frame, last_turn=args.last_turn, style=args.strategy)
                         if args.strategy in STRATEGIES[1:]
                         else plan(world, frame))

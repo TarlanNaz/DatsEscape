@@ -113,6 +113,12 @@ class World:
         reason = move.get("reason")
         if not 0 <= n <= len(path) or mid not in self.previous:
             return
+        if path and move.get("requested", len(path)) != len(path):
+            return
+        if reason != "teleport" and "position" in move:
+            end = path[n - 1] if n else self.previous[mid]
+            if tuple(move["position"]) != end:
+                return
         self.floor.update(path[:n])
         self.seen.update(path[:n])
         self.crossed.update(path[:n])
@@ -135,3 +141,26 @@ class World:
             if "target" in m:
                 path = path[:-1]
             self.previous_paths[m["id"]] = list(map(tuple, path))
+
+    def observe_recording(self, frame):
+        """Learn from the original accepted paths, independent of the replay strategy."""
+        if not self.observe(frame):
+            return False
+        paths = frame.get("acceptedPaths")
+        if not isinstance(paths, dict):
+            return True
+        for mid, path in paths.items():
+            if mid not in self.previous or not isinstance(path, list) or not path:
+                continue
+            p = self.previous[mid]
+            route = []
+            for step in path:
+                if (not isinstance(step, list) or len(step) != 2
+                        or not all(type(v) is int for v in step)
+                        or tuple(step) not in neighbors(p) or not self.inside(step)):
+                    break
+                p = tuple(step)
+                route.append(p)
+            else:
+                self.previous_paths[mid] = route
+        return True
