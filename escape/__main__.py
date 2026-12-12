@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--final", action="store_true", help="use the official scoring server")
     parser.add_argument("--dry-run", action="store_true", help="read arena but do not submit")
     parser.add_argument("--turns", type=int, default=0, help="cap number of snapshots (0: unlimited)")
-    parser.add_argument("--last-turn", type=int, help="expected last turn number for patrol recall decisions")
+    parser.add_argument("--last-turn", type=int, help="last playable turn for evacuation and recall decisions")
     parser.add_argument("--stop-file", help="exit between turns if this file appears")
     parser.add_argument("--start-at", type=datetime.fromisoformat, help="first read at ISO date/time")
     parser.add_argument("--until", type=datetime.fromisoformat, help="stop at ISO date/time with timezone")
@@ -41,7 +41,7 @@ def main():
             if world.observe(frame):
                 body = (patrol(world, frame, last_turn=args.last_turn, style=args.strategy)
                         if args.strategy in STRATEGIES[1:]
-                        else plan(world, frame))
+                        else plan(world, frame, last_turn=args.last_turn))
                 print(json.dumps(body))
         return 0
     token = os.environ.get("DATS_TOKEN", "").strip()

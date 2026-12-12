@@ -1,9 +1,12 @@
 """Plan using the visible map and facts remembered from previous turns."""
 
 from collections import deque
-from math import hypot
+from heapq import heappop, heappush
+from math import ceil, hypot
 
 from .world import DIRECTIONS, neighbors
+
+SEARCH_LIMIT = 5200
 
 
 def money(m):
@@ -124,16 +127,111 @@ def scoring_moves(world, squad, enemies, reserved):
     return attacks
 
 
-def choose(world, mouse, reserved, assigned, scouts):
+def reconstruct(parent, goal):
+    path = []
+    while parent[goal] is not None:
+        path.append(goal)
+        goal = parent[goal]
+    return path[::-1]
+
+
+def exit_route(world, start, exits, hazards, limit=None):
+    """A* to a free exit. Prefer deeper nodes on ties in wide open areas."""
+    if not exits:
+        return []
+    parent, cost = {start: None}, {start: 0}
+    queue = [(0, 0, start)]
+    while queue and len(parent) <= SEARCH_LIMIT:
+        _, neg, p = heappop(queue)
+        if cost[p] != -neg:
+            continue
+        if p in exits:
+            return reconstruct(parent, p)
+        d = cost[p] + 1
+        for q in neighbors(p):
+            if q not in world.floor or q in hazards or cost.get(q, d + 1) <= d:
+                continue
+            estimate = d + min(distance(q, end) for end in exits)
+            if limit is not None and estimate > limit:
+                continue
+            parent[q], cost[q] = p, d
+            heappush(queue, (estimate, -d, q))
+    return []
+
+
+def move_along(path, reserved, enemies):
+    while path and (path[-1] in reserved or path[-1] in enemies):
+        path.pop()
+    if not path:
+        return {}
+    reserved.add(path[-1])
+    return {"path": [list(p) for p in path]}
+
+
+def choose(world, mouse, reserved, assigned, scouts, hazards, remaining):
     start = tuple(mouse["position"])
     speed = mouse["speed"]
     cargo = money(mouse)
     hp = mouse["hp"]
-    cap = 5 + 2 * (mouse.get("equipment") or {}).get("belt", 0)
+    extra = 2 * (mouse.get("equipment") or {}).get("belt", 0)
+    cap = 5 + extra
     center = ((world.size[0] - 1) / 2, (world.size[1] - 1) / 2)
     radius = hypot(start[0] - center[0], start[1] - center[1])
-    hazards = hazards_at(world)
     cheese = (mouse.get("pocket") or {}).get("cheese", 0)
+
+    exits = (world.exits & world.floor) - hazards - reserved - world.enemies
+    route = exit_route(world, start, exits, hazards)
+    # The centre is only an estimate until a reachable exit is known.
+    steps = len(route) if route else max(1, distance(start, center))
+    urgent = speed > 0 and remaining is not None and remaining <= ceil(steps / speed)
+    if hp <= 50 and cheese and start not in world.balls and not urgent:
+        return {"heal": min(cheese, (100 - hp + 49) // 50)}
+    if speed <= 0:
+        return {}
+    if route and (cargo or remaining == 1):
+        return move_along(route[:speed], reserved, world.enemies)
+    # A nearby rival is a risk signal, not proof it can see or reach us.
+    returning = cargo > 0 and (cargo >= cap or hp <= 50 or urgent
+                               or any(distance(start, q) <= 12 for q in world.enemies))
+
+    def time_to_bank(p, d, heal=False):
+        if remaining is None:
+            return True
+        # Picking up loot and using cheese each consume an entire turn.
+        budget = (remaining - ceil(d / speed) - int(heal)) * speed
+        if budget <= 0:
+            return False
+        if not route:
+            return distance(p, center) <= budget
+        # Going back via the starting cell is an upper bound. Only search
+        # for a shorter path when that detour would be too long.
+        return d + len(route) <= budget or bool(exit_route(world, p, exits, hazards, budget))
+
+    def pickup(p, d, *, on_route=False):
+        if returning:
+            # Stop for fresh cheese on the way only if there is time to use it.
+            if (on_route and hp <= 50 and not cheese and world.cheese.get(p) == world.turn
+                    and time_to_bank(p, d, heal=True)):
+                return "cheese"
+            return None
+        if p not in world.coins and p not in world.cheese and p not in world.bags:
+            return None
+        # A healthy carrier can collect supplies en route, without chasing
+        # bags of unknown contents or doubling back for cheese.
+        if cargo and p not in world.coins and not on_route:
+            return None
+        if not time_to_bank(p, d):
+            return None
+        if p in world.coins and cargo < cap and world.turn - world.coins[p] < 30:
+            return "coin"
+        if urgent:
+            return None
+        if p in world.cheese and cheese < 2 + extra and world.turn - world.cheese[p] < 30:
+            return "cheese"
+        if p in world.bags and world.visits[p] == 0 and world.turn - world.bags[p] < 26:
+            return "bag"
+        return None
+
     # The next snapshot may expose more corridors. Limit work per mouse.
     parent = {start: None}
     first_end = {start: start}
@@ -142,29 +240,28 @@ def choose(world, mouse, reserved, assigned, scouts):
     history = world.history[mouse["id"]]
     stalled = len(history) >= 12 and distance(start, history[0]) < 22
     horizon = 100 if stalled else 48
-    # Extend the search only when a mouse is circling or has a known exit.
-    while queue and len(parent) <= 5200:
+    while queue and len(parent) <= SEARCH_LIMIT:
         p, d = queue.popleft()
-        if d > horizon and goal is not None and not world.exits:
+        if d > horizon and (goal is not None or route):
             break
-        if d and p not in assigned and p not in reserved:
+        # An occupied exit can still be crossed on the way to a free one.
+        if p in exits:
+            continue
+        if d and p not in assigned and p not in reserved and p not in world.enemies:
             score, kind = float("inf"), None
             delta = hypot(p[0] - center[0], p[1] - center[1]) - radius
-            if p in world.exits:
-                score, kind = d - (2000 if cargo else 65), "exit"
-            elif p in world.cheese and cheese < 2:
+            item = pickup(p, d)
+            if item == "cheese" and d <= (45 if hp <= 50 else 24):
                 age = world.turn - world.cheese[p]
-                if age < 30 and d <= (45 if hp <= 50 else 24):
-                    score, kind = 2*d + age + delta - (145 if hp <= 50 else 80), "cheese"
-            elif p in world.coins and cargo < cap:
+                score, kind = 2*d + age + delta - (145 if hp <= 50 else 80), "cheese"
+            elif item == "coin" and (not cargo or d <= speed * 2):
                 age = world.turn - world.coins[p]
-                if age < 30 and (not cargo or (hp > 50 and d <= speed * 2)):
-                    score, kind = 2*d + age + delta - (90 if not cargo else 65), "coin"
-            elif p in world.bags and (cargo < cap or cheese < 2) and world.visits[p] == 0:
+                score, kind = 2*d + age + delta - (90 if not cargo else 65), "coin"
+            elif item == "bag" and d <= 24:
                 age = world.turn - world.bags[p]
-                if age < 26 and d <= 24:
-                    score, kind = 2*d + age + delta - (105 if hp <= 50 else 75), "bag"
-            elif any(q not in world.seen and world.inside(q) for q in neighbors(p)):
+                score, kind = 2*d + age + delta - (105 if hp <= 50 else 75), "bag"
+            elif not (urgent and route) and any(
+                    q not in world.seen and world.inside(q) for q in neighbors(p)):
                 spread = sum(max(0, 12 - distance(p, q)) for q in scouts)
                 score = (d + (3.1 if stalled else 2.4) * delta + 20 * world.visits[p]
                          + (0.25 if cargo else 0.75) * spread)
@@ -174,8 +271,6 @@ def choose(world, mouse, reserved, assigned, scouts):
                 kind = "scout"
             if score < best:
                 best, goal, mode = score, p, kind
-        if p in world.exits and d:
-            continue
         # Among equally short branches, follow cells crossed by a scout first.
         candidates = [q for q in neighbors(p) if q not in parent and q in world.floor and q not in hazards]
         if len(candidates) > 1:
@@ -185,6 +280,8 @@ def choose(world, mouse, reserved, assigned, scouts):
             first_end[q] = q if d < speed else first_end[p]
             queue.append((q, d + 1))
 
+    if route and len(route) - 65 <= best:
+        return move_along(route[:speed], reserved, world.enemies)
     if goal is None:
         # A dead end may hide a corridor behind the current field of view.
         for facing, (dx, dy) in DIRECTIONS.items():
@@ -192,41 +289,31 @@ def choose(world, mouse, reserved, assigned, scouts):
             if world.inside(q) and q not in world.seen and facing != mouse.get("facing"):
                 return {"facing": facing}
         return {}
-    path = []
-    p = goal
-    while p != start:
-        path.append(p)
-        p = parent[p]
-    path.reverse()
-    path = path[:speed]
-    if mode != "exit" and not (mode == "cheese" and hp <= 50):
+    path = reconstruct(parent, goal)[:speed]
+    if not (mode == "cheese" and hp <= 50):
         for index, cell in enumerate(path):
             if cell in reserved or cell in assigned or cell in world.enemies:
                 continue
-            if ((cell in world.cheese and cheese < 2)
-                    or (cell in world.coins and cargo < cap)
-                    or (cell in world.bags and world.visits[cell] == 0)):
+            if pickup(cell, index + 1, on_route=True):
                 path = path[:index + 1]
                 goal, mode = cell, "pickup"
                 break
-    while path and (path[-1] in reserved or path[-1] in world.enemies):
-        path.pop()
-    if not path:
-        return {}
-    if mode == "scout":
-        scouts.append(goal)
-    if mode != "exit" or goal == path[-1]:
+    action = move_along(path, reserved, world.enemies)
+    if action:
+        if mode == "scout":
+            scouts.append(goal)
         assigned.add(goal)
-    reserved.add(path[-1])
-    return {"path": [list(p) for p in path]}
+    return action
 
 
-def plan(world, arena):
+def plan(world, arena, *, last_turn=None):
     squad = arena.get("mice") or []
     reserved = {tuple(m["position"]) for m in squad}
     assigned, scouts, commands = set(), [], []
     attacks = scoring_moves(world, squad, arena.get("enemy") or [], reserved)
-    if len(squad) == 1 and not attacks and world.party_age >= 20:
+    remaining = last_turn - world.turn + 1 if last_turn is not None and last_turn >= world.turn else None
+    if (len(squad) == 1 and not attacks and world.party_age >= 20
+            and (remaining is None or remaining > 11)):
         last = squad[0]
         center = tuple((n - 1) / 2 for n in world.size)
         history = world.history[last["id"]]
@@ -234,15 +321,12 @@ def plan(world, arena):
                 and len(history) >= 12 and distance(history[0], history[-1]) < 22
                 and hypot(last["position"][0] - center[0], last["position"][1] - center[1]) > min(world.size)*0.32):
             return {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": [], "recall": True}
+    hazards = hazards_at(world)
     for m in sorted(squad, key=money, reverse=True):
         if m["id"] in attacks:
             commands.append(attacks[m["id"]])
             continue
-        cheese = (m.get("pocket") or {}).get("cheese", 0)
-        if m["hp"] <= 50 and cheese and tuple(m["position"]) not in world.balls:
-            action = {"heal": min(cheese, (100 - m["hp"] + 49) // 50)}
-        else:
-            action = choose(world, m, reserved, assigned, scouts)
+        action = choose(world, m, reserved, assigned, scouts, hazards, remaining)
         if action:
             commands.append({"id": m["id"], **action})
     return {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": commands}

@@ -207,7 +207,7 @@ class Bot:
                 pass
         body = (patrol(world, a, last_turn=self.last_turn, style=self.strategy)
                 if self.strategy in STRATEGIES[1:]
-                else plan(world, a))
+                else plan(world, a, last_turn=self.last_turn))
         if self.dry_run:
             self.emit(json.dumps(body))
             result = "preview"

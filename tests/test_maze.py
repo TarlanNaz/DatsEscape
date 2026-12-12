@@ -1,10 +1,14 @@
 """An offline, deterministic seven-mouse run with limited visibility."""
 
+import pytest
+
+from escape.game import valid_commands
 from escape.world import World
 from escape.strategy import plan
 
 
-def test_seven_mouse_expedition():
+@pytest.mark.parametrize("last_turn", [None, 16])
+def test_seven_mouse_expedition(last_turn):
     # Several paths to a central opening. The wall forces a detour.
     size = 121
     floor = {(x, y) for x in range(1, 120) for y in range(1, 120)
@@ -18,7 +22,7 @@ def test_seven_mouse_expedition():
     delivered = 0
     steps = 0
     w = World()
-    for turn in range(60):
+    for turn in range(60 if last_turn is None else last_turn + 1):
         visible = {(x, y) for a, b in positions.values()
                    for x in range(max(a - 9, 0), min(a + 10, size))
                    for y in range(max(b - 9, 0), min(b + 10, size))}
@@ -28,7 +32,8 @@ def test_seven_mouse_expedition():
                      mice=[dict(id=i, position=p, hp=100, speed=8, pocket={"coins": pocket[i]})
                            for i, p in positions.items()])
         w.observe(arena)
-        commands = plan(w, arena)
+        commands = plan(w, arena, last_turn=last_turn)
+        assert valid_commands(arena, commands)
         assert commands["roundId"] == "maze" and commands["turnNo"] == turn
         for cmd in commands["mice"]:
             i = cmd["id"]
@@ -51,3 +56,5 @@ def test_seven_mouse_expedition():
             break
     print(f"turns={turn+1}, delivered={delivered}, steps={steps}, left={len(positions)}")
     assert delivered > 0
+    if last_turn is None:
+        assert not positions

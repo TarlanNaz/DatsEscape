@@ -239,7 +239,7 @@ def patrol(world, arena, *, last_turn=None, style="patrol"):
     # A mid-round strategy switch must not send a deep carrier back to spawn.
     if not mice or ring < 40 or all(hypot(m["position"][0] - center[0], m["position"][1] - center[1])
                                     < ring - 21 for m in mice):
-        return plan(world, arena)
+        return plan(world, arena, last_turn=last_turn)
     reserved = set(world.previous.values())
     hits = group_dash(world, mice, enemies, reserved)
     body = {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": []}
