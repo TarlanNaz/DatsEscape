@@ -251,8 +251,14 @@ class Bot:
                 if r.status != 200 or not arena_ok(r.data):
                     failures += 1
                     fields = sorted(r.data) if isinstance(r.data, dict) else []
-                    self.emit(f"arena status={r.status} retry={failures} fields={fields}")
-                    client.sleep(min(5, 0.5 * failures))
+                    detail = f" cause={r.network_error}" if r.network_error else ""
+                    self.emit(f"arena status={r.status} retry={failures} fields={fields}{detail}")
+                    # A failed connection may itself span multiple turns.
+                    # The client still meters every retry in its rolling budget.
+                    if r.status == -1:
+                        client.sleep(min(.65, .15 * failures))
+                    else:
+                        client.sleep(min(5, .5 * failures))
                     continue
                 failures = 0
                 if self.resume:

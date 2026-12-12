@@ -22,6 +22,7 @@ class RateLimit(Exception):
 class Reply:
     status: int
     data: object
+    network_error: str | None = None
 
     def outcome(self):
         if self.status == 200 and isinstance(self.data, dict):
@@ -67,8 +68,9 @@ class Client:
                 response = self.http.get("/api/" + path)
             else:
                 response = self.http.post("/api/" + path, json=body)
-        except httpx.HTTPError:
-            return Reply(-1, None)
+        except httpx.HTTPError as error:
+            # The exception text can carry private request details.
+            return Reply(-1, None, type(error).__name__)
         if response.status_code in (401, 403):
             raise AccessDenied()
         if response.status_code == 429:

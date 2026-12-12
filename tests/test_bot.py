@@ -132,6 +132,30 @@ def test_loop_timeout_repeat_jump_new_round_and_stale():
     assert all(b - a >= 1.0 for a, b in zip(calls, calls[3:]))
 
 
+def test_arena_reconnect_keeps_budget_and_uses_fresh_turn(capsys):
+    clock = Clock()
+    calls, posts = [], []
+
+    def handler(req):
+        calls.append(clock())
+        if len(calls) <= 5:
+            raise httpx.ConnectTimeout("private connection detail")
+        if req.method == "GET":
+            return httpx.Response(200, json=frame(43))
+        posts.append(json.loads(req.content)["turnNo"])
+        return httpx.Response(200, json={"errors": []})
+
+    c = Client("dummy", clock=clock, sleep=clock.sleep, transport=httpx.MockTransport(handler))
+    Bot(c).run(1)
+    c.close()
+    assert posts == [43]
+    log = capsys.readouterr().out
+    assert log.count("cause=ConnectTimeout") == 5
+    assert "private connection detail" not in log
+    assert calls[-1] < 3
+    assert all(b - a >= 1.0 for a, b in zip(calls, calls[3:]))
+
+
 def test_budget_diagnostics_and_deadline():
     clock = Clock()
     calls = []

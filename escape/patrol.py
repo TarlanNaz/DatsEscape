@@ -58,11 +58,39 @@ def exposure(cell, heading, threats):
     return cost
 
 
+def sight_value(x, y, dx, dy, rivals):
+    """Prefer a view with several follow-up options over a single rival."""
+    first = second = 0
+    for ex, ey, vx, vy, hp in rivals:
+        ox, oy = ex - x, ey - y
+        ahead = ox*dx + oy*dy
+        d = abs(ox) + abs(oy)
+        if ahead < 0 or d > 13:
+            continue
+        alignment = dx*vx + dy*vy
+        damage = 50 if alignment == 1 else 20 if alignment == -1 else 30
+        score = 9 + damage/5 + 6*(hp <= damage) - .9*abs(d - 5)
+        if ahead > 1:
+            score += 4
+        if ahead == 0:
+            score -= 4
+        if ox*vx + oy*vy > 0:
+            score += 3
+        if score > first:
+            first, second = score, first
+        elif score > second:
+            second = score
+    return first + .65 * second
+
+
 def position(world, m, foes, reserved, directions, ring, center):
     start = tuple(m["position"])
     cx, cy = center
     rx, ry = start[0] - cx, start[1] - cy
     length = max(1, hypot(rx, ry))
+    # On the 823-wide arena, radial steps past 395.6 often re-enter a
+    # spawn. Allow an outward spawn to be left through its own corridor.
+    limit = ring + 2.1 if world.size == (823, 823) else None
     tx, ty = -ry / length, rx / length
     danger = hazards_at(world)
     budget = m["speed"]
@@ -73,6 +101,8 @@ def position(world, m, foes, reserved, directions, ring, center):
                      and distance(e["position"], start) <= budget + 15),
                     key=lambda e: (e.get("immunityTurns", 0), e["hp"] / 12 + distance(start, e["position"])))
     target = nearby[0] if nearby else None
+    rivals = [(*e["position"], *DIRECTIONS[e["facing"]], e["hp"])
+              for e in nearby[:8] if e.get("immunityTurns", 0) <= 1]
     # Enumerate final headings explicitly. A shortest path to an endpoint can
     # face away from the useful part of the corridor.
     queue = deque([(start, [])])
@@ -86,6 +116,9 @@ def position(world, m, foes, reserved, directions, ring, center):
         for direction, q in zip(("right", "down", "left", "up"), neighbors(p)):
             if q not in world.floor or q in danger:
                 continue
+            if limit and hypot(q[0] - cx, q[1] - cy) > limit:
+                if length <= limit or hypot(p[0] - cx, p[1] - cy) <= limit:
+                    continue
             if q not in visited:
                 visited.add(q)
                 queue.append((q, path + [list(q)]))
@@ -103,20 +136,12 @@ def position(world, m, foes, reserved, directions, ring, center):
                 ex, ey = target["position"]
                 dist = abs(x - ex) + abs(y - ey)
                 ahead = (ex - x) * dx + (ey - y) * dy
-                aligned = direction == target["facing"]
-                vx, vy = DIRECTIONS[target["facing"]]
-                behind = (ex-x)*vx + (ey-y)*vy
                 if cooling:
                     value += 1.15 * progress - .6 * abs(dist - 7) + 1.4 * forward
                 else:
-                    value += -1.6 * abs(dist - 4) + (9 if ahead >= 0 else -8)
-                    value += (6 if aligned else 0) - 5 * directions.count(direction)
-                    if ahead > 0:
-                        value += 2
-                    if behind > 0:
-                        value += 4
-                    if ahead > 0 and dist - ahead == 0:
-                        value += 1
+                    value += sight_value(x, y, dx, dy, rivals)
+                    value += -.65 * abs(dist - 5) - 3.2 * directions.count(direction)
+                    value += .35 * progress + (2 if ahead >= 0 else 0)
             else:
                 value += 1.5 * progress + 3.5 * forward
             if m.get("immunityTurns", 0) <= 1:

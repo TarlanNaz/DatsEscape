@@ -1,5 +1,5 @@
 from escape.world import World
-from escape.patrol import patrol, exposure
+from escape.patrol import patrol, exposure, sight_value
 from escape.game import valid_commands
 
 
@@ -64,3 +64,27 @@ def test_occluded_landing_never_overrides_known_wall():
     a["walls"] = [[415, 18]]
     w.observe(a)
     assert not any("target" in m for m in patrol(w, a)["mice"])
+
+
+def test_sight_prefers_two_followups_and_ignores_out_of_view():
+    rivals = [(5, 0, 1, 0, 100), (6, 1, 0, 1, 25)]
+    score = sight_value(0, 0, 1, 0, rivals)
+    assert score > sight_value(0, 0, 1, 0, rivals[:1]) > 0
+    assert sight_value(0, 0, -1, 0, rivals) == 0
+    assert sight_value(-15, 0, 1, 0, rivals) == 0
+    assert score == sight_value(0, 0, 1, 0, rivals[::-1])
+
+
+def test_limit_allows_leaving_spawn_but_prevents_reentry():
+    a = sample()
+    a["mice"] = [dict(a["mice"][0], position=[411, 12], facing="down")]
+    a["cells"] += [[411, y] for y in range(12, 16)]
+    w = World()
+    w.observe(a)
+    assert patrol(w, a)["mice"][0]["path"][-1][1] >= 16
+    a["turnNo"] += 1
+    a["mice"][0]["position"] = [411, 18]
+    a["cheese"] = [[411, 15]]
+    a["bags"] = [{"position": [411, 14]}]
+    w.observe(a)
+    assert all(y >= 16 for x, y in patrol(w, a)["mice"][0]["path"])
