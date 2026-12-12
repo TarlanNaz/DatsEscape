@@ -66,6 +66,11 @@ class World:
             self.party_age += 1
             if not old and len(self.previous) >= 5:
                 self.spawn = set(self.previous.values())
+                # The same gate that refused entry from the ring in a previous
+                # life must now allow this party to leave. Clear only nearby
+                # spawn restrictions, keeping walls and trap history intact.
+                self.forbidden = {p for p in self.forbidden
+                                  if all(abs(p[0]-x) + abs(p[1]-y) > 5 for x, y in self.spawn)}
             if self.party_age > 8:
                 self.forbidden.update(self.spawn - set(self.previous.values()))
         for mid, position in self.previous.items():

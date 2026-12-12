@@ -130,3 +130,21 @@ def test_limit_allows_leaving_spawn_but_prevents_reentry():
     a["bags"] = [{"position": [411, 14]}]
     w.observe(a)
     assert all(y >= 16 for x, y in patrol(w, a)["mice"][0]["path"])
+
+
+def test_new_party_can_leave_spawn_previously_blocked_from_outside():
+    a = sample()
+    w = World()
+    w.observe(dict(a, mice=[], turnNo=12))
+    w.forbidden.update({(411, 15), (30, 60)})
+    w.traps[(400, 18)] = 9
+    a["cells"] += [[411, 15]] + [[x, y] for x in range(410, 413) for y in range(12, 15)]
+    for i, mouse in enumerate(a["mice"]):
+        mouse.update(position=[410 + i % 3, 12 + i // 3], facing="down")
+    w.observe(a)
+    assert w.forbidden == {(30, 60)}
+    assert w.traps == {(400, 18): 9}
+    body = patrol(w, a)
+    assert valid_commands(a, body)
+    assert len(body["mice"]) == 7
+    assert all([411, 15] in action["path"] for action in body["mice"])
