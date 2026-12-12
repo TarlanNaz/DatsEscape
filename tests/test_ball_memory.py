@@ -78,3 +78,40 @@ def test_nonfatal_hatch_report_wins_over_a_projected_ball():
     world.observe(arena(3, moves=[dict(mouseId="a", reason="trap", alive=True, steps=0)]))
     assert world.traps == {(17, 4): 2}
     assert not world.balls
+
+
+def test_collect_then_cross_after_hidden_ball_passes():
+    # The vertical ball crosses the only known route to the exit on turn 1.
+    # Its true trajectory is independent of the planner's prediction.
+    world = World()
+    position = [0, 9]
+    coin = [1, 9]
+    exit_cell = [5, 9]
+    cargo = 0
+    moves = []
+    for turn in range(3):
+        mouse = dict(id="a", hp=50, position=position, speed=4, facing="right",
+                     pocket={"coins": cargo})
+        snapshot = arena(turn, size=[11, 19], mice=[mouse], moves=moves,
+                         cells=[[x, 9] for x in range(6)])
+        if turn == 0:
+            snapshot.update(traps=[ball(3, 0, "down")], coins=[coin],
+                            evacuationCells=[exit_cell])
+        world.observe(snapshot)
+        body = plan(world, snapshot)
+        assert valid_commands(snapshot, body)
+        world.remember(body)
+        path = body["mice"][0].get("path", []) if body["mice"] else []
+        actual_ball = {(3, y) for y in range(turn * 6, turn * 6 + 7)}
+        assert actual_ball.isdisjoint(map(tuple, [position, *path]))
+        moves = []
+        if path:
+            position = path[-1]
+            moves.append(dict(mouseId="a", action="move", alive=True, completed=True,
+                              steps=len(path), requested=len(path), position=position))
+        if position == coin:
+            cargo = 1
+        assert cargo == 1
+        if turn == 1:
+            assert position[0] < 3
+    assert position == exit_cell and cargo == 1
