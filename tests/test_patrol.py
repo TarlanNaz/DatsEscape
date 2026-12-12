@@ -124,6 +124,7 @@ def test_defensive_turn_needs_a_threat_and_two_turns_to_cool():
     m = dict(a["mice"][0], dashCooldown=2, hp=40)
     foe = dict(id="foe", position=[404, 18], hp=100, facing="right")
     assert defensive_turn(w, m, [foe]) == {"facing": "left"}
+    assert defensive_turn(w, dict(m, hp=60), [foe], "patrol-guard") == {"facing": "left"}
     for changed in (dict(dashCooldown=1), dict(immunityTurns=1), dict(facing="left"),
                     dict(equipment={"armor": 1}), dict(hp=20), dict(hp=60)):
         assert defensive_turn(w, dict(m, **changed), [foe]) is None

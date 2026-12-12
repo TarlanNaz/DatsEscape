@@ -193,6 +193,22 @@ def test_budget_uses_completion_time_when_network_latency_varies():
     assert starts == pytest.approx([0, .6, .6, 1.64])
 
 
+def test_patrol_can_switch_between_turns_without_extra_requests(tmp_path):
+    clock = Clock()
+    mode = tmp_path / "strategy.txt"
+    c = Client("dummy", clock=clock, sleep=clock.sleep,
+               transport=httpx.MockTransport(lambda req: pytest.fail("unexpected request")))
+    bot = Bot(c, dry_run=True, mode_file=mode, strategy="patrol")
+    for turn, (requested, expected) in enumerate((
+            ("patrol-push", "patrol-push"), ("bad", "patrol-push"),
+            ("patrol-guard", "patrol-guard"), ("patrol", "patrol")), 1):
+        mode.write_text(requested, encoding="utf-8-sig")
+        bot.turn(frame(turn), clock())
+        assert bot.strategy == expected
+        assert bot.world.turn == turn and bot.world.party_age == turn
+    c.close()
+
+
 def test_recording_is_anonymous(tmp_path):
     a = frame(roundId="secret-round", mice=[mouse("secret-mouse")], token="secret")
     save_frame(tmp_path, a, {})

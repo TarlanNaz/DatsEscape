@@ -11,6 +11,8 @@ from .strategy import plan, money
 from .patrol import patrol
 from .world import World, DIRECTIONS, neighbors
 
+STRATEGIES = ("collect", "patrol", "patrol-push", "patrol-guard")
+
 
 def arena_ok(a):
     return (isinstance(a, dict) and isinstance(a.get("turnNo"), int)
@@ -199,11 +201,12 @@ class Bot:
         if self.mode_file:
             try:
                 choice = self.mode_file.read_text(encoding="utf-8-sig").strip()
-                if choice in ("collect", "patrol"):
+                if choice in STRATEGIES:
                     self.strategy = choice
             except (OSError, UnicodeError):
                 pass
-        body = (patrol(world, a, last_turn=self.last_turn) if self.strategy == "patrol"
+        body = (patrol(world, a, last_turn=self.last_turn, style=self.strategy)
+                if self.strategy in STRATEGIES[1:]
                 else plan(world, a))
         if self.dry_run:
             self.emit(json.dumps(body))

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .api import AccessDenied, Client, RateLimit
-from .game import Bot
+from .game import Bot, STRATEGIES
 from .strategy import plan
 from .patrol import patrol
 from .world import World
@@ -26,8 +26,8 @@ def main():
     parser.add_argument("--until", type=datetime.fromisoformat, help="stop at ISO date/time with timezone")
     parser.add_argument("--record", help="directory for anonymized arena snapshots")
     parser.add_argument("--resume", type=Path, help="restore a recent recording from this round")
-    parser.add_argument("--strategy", choices=["collect", "patrol"], default="collect")
-    parser.add_argument("--mode-file", type=Path, help="optional local file containing collect or patrol")
+    parser.add_argument("--strategy", choices=STRATEGIES, default="collect")
+    parser.add_argument("--mode-file", type=Path, help="optional local file containing a strategy name")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path, help="offline snapshot or directory of snapshots")
     mode.add_argument("--rounds", action="store_true")
@@ -39,7 +39,8 @@ def main():
         for file in files:
             frame = json.loads(file.read_text(encoding="utf-8-sig"))
             if world.observe(frame):
-                body = (patrol(world, frame, last_turn=args.last_turn) if args.strategy == "patrol"
+                body = (patrol(world, frame, last_turn=args.last_turn, style=args.strategy)
+                        if args.strategy in STRATEGIES[1:]
                         else plan(world, frame))
                 print(json.dumps(body))
         return 0

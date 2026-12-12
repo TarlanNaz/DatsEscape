@@ -60,11 +60,12 @@ def group_dash(world, mice, enemies, reserved):
     return hits
 
 
-def defensive_turn(world, mouse, foes):
+def defensive_turn(world, mouse, foes, style="patrol"):
     """Turn before hits when an ordinary move would come too late."""
-    # Save the turn for movement unless turning can prevent a single fatal hit.
+    # Guard also covers a vulnerable back before a second hit becomes fatal.
+    cutoff = 70 if style == "patrol-guard" else 50
     if (mouse.get("dashCooldown", 0) <= 1 or mouse.get("immunityTurns")
-            or (mouse.get("equipment") or {}).get("armor") or not 20 < mouse["hp"] <= 50):
+            or (mouse.get("equipment") or {}).get("armor") or not 20 < mouse["hp"] <= cutoff):
         return None
     x, y = mouse["position"]
     if (x, y) in world.balls:
@@ -139,7 +140,7 @@ def sight_value(x, y, dx, dy, rivals, walls=()):
     return first + .65 * second
 
 
-def position(world, m, foes, reserved, directions, ring, center):
+def position(world, m, foes, reserved, directions, ring, center, style="patrol"):
     start = tuple(m["position"])
     cx, cy = center
     rx, ry = start[0] - cx, start[1] - cy
@@ -151,6 +152,11 @@ def position(world, m, foes, reserved, directions, ring, center):
     danger = hazards_at(world)
     budget = m["speed"]
     cooling = m.get("dashCooldown", 0) > 1
+    risk_weight, spacing = (4.5 if cooling else .9), 9
+    if style == "patrol-push":
+        risk_weight, spacing = (3.0 if cooling else .45), 6
+    elif style == "patrol-guard":
+        risk_weight, spacing = (6.0 if cooling else 1.45), 10
     threats = [(*e["position"], *DIRECTIONS[e["facing"]]) for e in foes
                if e.get("dashCooldown", 0) <= 1 and distance(e["position"], start) <= budget + 11]
     nearby = sorted((e for e in foes if e.get("immunityTurns", 0) <= 2
@@ -193,7 +199,7 @@ def position(world, m, foes, reserved, directions, ring, center):
                 dist = abs(x - ex) + abs(y - ey)
                 ahead = (ex - x) * dx + (ey - y) * dy
                 if cooling:
-                    value += .5 * progress - .8 * abs(dist - 9) + 1.1 * forward
+                    value += .5 * progress - .8 * abs(dist - spacing) + 1.1 * forward
                 else:
                     value += sight_value(x, y, dx, dy, rivals, world.walls)
                     value += -.65 * abs(dist - 5) - 5.2 * directions.count(direction)
@@ -202,7 +208,7 @@ def position(world, m, foes, reserved, directions, ring, center):
                 value += 1.5 * progress + 3.5 * forward
             if m.get("immunityTurns", 0) <= 1:
                 risk = exposure(q, (dx, dy), threats)
-                value -= risk * (4.5 if cooling else 0.9)
+                value -= risk * risk_weight
             value -= min(4, world.visits[q]) * 1.5
             if q in world.cheese and not (m.get("pocket") or {}).get("cheese"):
                 value += 16
@@ -224,7 +230,7 @@ def position(world, m, foes, reserved, directions, ring, center):
     return {"path": path}
 
 
-def patrol(world, arena, *, last_turn=None):
+def patrol(world, arena, *, last_turn=None, style="patrol"):
     from .strategy import plan
     mice = arena.get("mice") or []
     enemies = arena.get("enemy") or []
@@ -252,8 +258,8 @@ def patrol(world, arena, *, last_turn=None):
                 and tuple(m["position"]) not in world.balls):
             action = {"heal": 1}
         else:
-            action = (defensive_turn(world, m, enemies)
-                      or position(world, m, enemies, reserved, directions, ring, center))
+            action = (defensive_turn(world, m, enemies, style)
+                      or position(world, m, enemies, reserved, directions, ring, center, style))
         if action:
             body["mice"].append({"id": m["id"], **action})
     return body
