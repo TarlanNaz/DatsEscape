@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DatsEscape · Карта отряда</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#eef2f6;font:15px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1800px;margin:auto;padding:20px 3vw}header,.row,.tools,.legend,.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}a{color:#bfd1e1;text-decoration:none}a:hover{color:white;text-decoration:underline}
+h1{font-size:23px;margin:0;font-weight:650;letter-spacing:-.7px}b{color:#ffcf61}small,.hint{color:#a7b3c2;font-size:13px}
+.badge{color:#71dfb2;font-size:13px;letter-spacing:.3px}.badge:before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;border-radius:100%;margin-right:7px}
+.metrics{display:grid;grid-template-columns:repeat(6,1fr);margin:20px 0;border:1px solid #303a46;border-radius:14px;background:#191f27}
+.metric{padding:14px 20px}.metric+.metric{border-left:1px solid #303a46}.num{font-size:clamp(23px,2.1vw,34px);line-height:1.28;font-weight:600;letter-spacing:-1px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:16px}
+.panel{border:1px solid #303a46;background:#181e26;border-radius:14px;overflow:hidden}
+.tools{padding:13px 15px;justify-content:space-between}h2{font-size:16px;margin:0;font-weight:600}
+button{color:#d1dae4;background:#242d38;font:inherit;font-size:13px;border:1px solid #3c4653;border-radius:7px;padding:7px 12px;cursor:pointer}
+button:hover,button.active{background:#37465a;color:white;border-color:#7893aa}
+canvas{width:100%;height:clamp(380px,calc(100vh - 327px),1000px);display:block;background:#0b1016;cursor:grab;touch-action:none}
+.legend{font-size:12px;color:#c4cbd4;padding:13px 16px;gap:15px}.legend i{display:inline-block;border-radius:3px;width:9px;height:9px;margin-right:6px}
+aside{padding:18px}.mouse{display:block;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid #2c3542;padding:11px 6px}
+.mouse .row{flex-wrap:nowrap}.mark{width:10px;height:10px;display:inline-block;border-radius:10px;margin-right:8px}.hp{height:4px;background:#353f4c;border-radius:3px;overflow:hidden;margin:6px 0}.hp div{height:100%}
+.muted{color:#a7b3c2}.summary{margin-top:15px;border-top:1px solid #354050;font-size:13px}.summary .row{margin-top:10px}footer{margin-top:12px;font-size:13px;color:#a7b3c2}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,1fr)}.metric{padding:10px}.panel canvas{height:52vh}main{padding:12px}header{gap:7px}}
+</style></head>
+<body><main>
+<header><div class="flex"><h1><b>Dats</b>Escape</h1><span class="muted">/</span><strong id="teamName">Карта отряда</strong><span id="live" class="badge">Ожидание</span></div>
+<div class="flex"><a href="https://gamethon.datsteam.dev/datsescape/stats" target="_blank" rel="noreferrer">Таблица игры ↗</a><a href="https://github.com/TarlanNaz/DatsEscape/pull/3" target="_blank" rel="noreferrer">Код ↗</a></div></header>
+<section class="metrics" id="metrics"></section>
+<div class="grid"><section class="panel">
+<div class="tools"><div class="flex"><h2 id="title">Лабиринт</h2><small id="mode"></small></div><div class="flex">
+<button id="team" class="active">Отряд</button><button id="all">Вся карта</button><button id="minus" aria-label="Отдалить">−</button><button id="plus" aria-label="Приблизить">+</button><button id="pause">Пауза</button></div></div>
+<canvas id="map" aria-label="Исследованная часть лабиринта"></canvas>
+<div class="legend" id="legend"></div>
+</section>
+<aside class="panel"><div class="row"><h2>Мыши</h2><small>Нажми для слежения</small></div>
+<div id="mice"></div><div class="summary" id="summary"></div></aside></div>
+<footer class="row"><span id="foot">Считываю снимки игры…</span><span>Пауза останавливает только просмотр</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), canvas=$('map'), ctx=canvas.getContext('2d')
+const teamName=new URLSearchParams(location.search).get('team')
+if(teamName){$('teamName').textContent=teamName;document.title=teamName+' · DatsEscape'}
+const palette=['#58e2ed','#caa0ff','#82e283','#ff9e7c','#6ca9ff','#eb9dcb','#fff19a']
+const colors={'Мыши':'#58e2ed','Монеты':'#ffce53','Сыр':'#f8f2af','Мешки':'#caa0ff','Соперники':'#ff596c','Опасность':'#ff8947','Выход':'#4be69a','Стены':'#53657d'}
+$('legend').innerHTML=Object.entries(colors).map(([k,c])=>'<span><i style="background:'+c+'"></i>'+k+'</span>').join('')
+let data, mode='team',zoom=1,center=[0,0],scale=1,paused=false,drag,selected
+const color=m=>palette[(m.num-1)%7], fmt=v=>v==null?'–':Number(v).toLocaleString('ru-RU')
+function draw(){
+ if(!data?.frame)return
+ const f=data.frame, ms=f.mice, w=canvas.clientWidth,h=canvas.clientHeight,r=devicePixelRatio||1
+ canvas.width=w*r;canvas.height=h*r;ctx.scale(r,r)
+ const follow=ms.find(m=>m.id===selected)
+ const home=f.size.map(n=>(n-1)/2)
+ if(mode==='all'){center=home;scale=Math.min(w/f.size[0],h/f.size[1])*.94}
+ if(mode==='team'&&ms.length){
+ const lo=[0,1].map(i=>Math.min(...ms.map(m=>m.position[i]))),hi=[0,1].map(i=>Math.max(...ms.map(m=>m.position[i])))
+ center=lo.map((x,i)=>(x+hi[i])/2)
+ scale=Math.min(w/(hi[0]-lo[0]+38),h/(hi[1]-lo[1]+35),14)
+ }
+ if(mode==='follow'&&follow){center=follow.position;scale=12}
+ const z=scale*zoom,X=x=>(x-center[0])*z+w/2,Y=y=>(y-center[1])*z+h/2
+ ctx.fillStyle='#19232e'
+ for(let i=0;i<f.size[0];i+=20)ctx.fillRect(X(i),0,1,h)
+ for(let i=0;i<f.size[1];i+=20)ctx.fillRect(0,Y(i),w,1)
+ function tiles(arr,c){ctx.fillStyle=c;for(let [x,y] of arr||[]){x=X(x);y=Y(y);if(x>=-z&&y>=-z&&x<=w+z&&y<=h+z)ctx.fillRect(x-z/2,y-z/2,z+.5,z+.5)}}
+ function dot(p,c,r,border=false){ctx.beginPath();ctx.arc(X(p[0]),Y(p[1]),r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill();if(border){ctx.lineWidth=2;ctx.strokeStyle='#101419';ctx.stroke()}}
+ tiles(data.cells,'#223247');tiles(data.walls,'#506278');tiles(f.cells,'#35556a');tiles(f.walls,'#849bb1');tiles(data.exits,'#4be69a')
+ const midX=X(home[0]),midY=Y(home[1]);ctx.strokeStyle='#57d89a';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(midX,midY,9,0,2*Math.PI);ctx.stroke()
+ ctx.fillStyle='#88e7bd';ctx.font='12px Segoe UI';ctx.textAlign='center';ctx.fillText('Центр',midX,midY-14)
+ for(const p of data.hazards)dot(p,'#fa814e',3)
+ for(const p of f.coins||[])dot(p,'#ffce53',5,true)
+ for(const p of f.cheese||[])dot(p,'#f8f2af',4,true)
+ for(const m of f.bags||[])dot(m.position,'#caa0ff',4,true)
+ for(const m of f.enemy||[])dot(m.position,'#ff5368',6,true)
+ for(const m of f.traps||[])dot(m.position,'#ff8947',7,true)
+ for(const m of ms){
+ ctx.strokeStyle=color(m);ctx.lineWidth=2;ctx.globalAlpha=.55;ctx.beginPath()
+ m.trail.forEach(([x,y],i)=>{if(!i||Math.hypot(x-m.trail[i-1][0],y-m.trail[i-1][1])>11)ctx.moveTo(X(x),Y(y));else ctx.lineTo(X(x),Y(y))});ctx.stroke();ctx.globalAlpha=1
+ }
+ for(const m of ms){dot(m.position,color(m),11,true);ctx.fillStyle='#101820';ctx.font='bold 12px Segoe UI';ctx.fillText(m.num,X(m.position[0]),Y(m.position[1])+4)}
+ $('team').classList.toggle('active',mode==='team');$('all').classList.toggle('active',mode==='all')
+}
+function render(){
+ if(!data.frame)return
+ const f=data.frame,s=data.stats,m=f.mice,age=Date.now()/1000-data.stamp
+ $('live').textContent=paused?'Просмотр на паузе':age>8?'Нет свежих ходов':'В игре'
+ $('live').style.color=paused||age>8?'#efba66':'#71dfb2'
+ $('title').textContent='Лабиринт  '+f.size.join(' × ')
+ $('mode').textContent=s.strategy==='patrol'?'Внешнее кольцо':s.strategy==='collect'?'Сбор и эвакуация':''
+ const cargo=m.reduce((sum,t)=>sum+(t.pocket?.coins||0),0)
+ $('metrics').innerHTML=[['Ход',f.turnNo],['В отряде',m.length],['Монет при себе',cargo],['Шагов',s.steps],['Клеток открыто',data.cells.length],['Клеток выхода',data.exits.length]].map(([k,v])=>'<div class="metric"><small>'+k+'</small><div class="num">'+fmt(v)+'</div></div>').join('')
+ if(!m.some(t=>t.id===selected)&&mode==='follow')mode='team'
+ $('mice').innerHTML=m.map(t=>'<button class="mouse '+(mode==='follow'&&t.id===selected?'active':'')+'" data-num="'+t.num+'"><div class="row"><strong><i class="mark" style="background:'+color(t)+'"></i>Мышь '+t.num+'</strong><span>'+t.hp+' HP</span><b>● '+(t.pocket?.coins||0)+'</b></div><div class="hp"><div style="background:'+(t.hp<51?'#ff8e64':color(t))+';width:'+t.hp+'%"></div></div><small>'+t.position.join(', ')+'　·　Скорость '+t.speed+'　·　Сыр '+(t.pocket?.cheese||0)+'</small></button>').join('')||'<p class="muted">Ожидание отряда</p>'
+ const results={accepted:'Принята',wait:'Ожидание',unknown:'Нет подтверждения',late:'Поздно',duplicate:'Уже в очереди',rejected:'Отклонена',invalid_plan:'Проверка не пройдена'}
+ $('summary').innerHTML=[['Команда',results[s.result]||'–'],['Сверено действий',fmt(s.checked)],['Отправлено рывков',fmt(s.dashes)],['Отзывов отряда',fmt(s.recalls)],['Маршрутов прервано',fmt(s.cut)],['Погибло мышей',fmt(s.dead)],['Пропущено ходов',fmt(s.missed)]].map(([k,v])=>'<div class="row"><span class="muted">'+k+'</span><strong>'+v+'</strong></div>').join('')
+ $('foot').textContent='Снимок в '+new Date(data.stamp*1000).toLocaleTimeString('ru-RU')+'   ·   Линии соединяют позиции в конце ходов. Монеты в карманах ещё не сданы.'
+ draw()
+}
+$('mice').onclick=e=>{const b=e.target.closest('button');if(!b)return;selected=data.frame.mice.find(m=>m.num==b.dataset.num).id;mode='follow';zoom=1;render()}
+for(const id of ['team','all'])$(id).onclick=()=>{mode=id;zoom=1;if(data)render()}
+function magnify(k){zoom=Math.max(.15,Math.min(18,zoom*k));draw()}
+$('plus').onclick=()=>magnify(1.35);$('minus').onclick=()=>magnify(1/1.35)
+canvas.onwheel=e=>{e.preventDefault();magnify(e.deltaY>0?.83:1.2)}
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,...center];canvas.setPointerCapture(e.pointerId)}
+canvas.onpointermove=e=>{if(!drag)return;mode='manual';center=[drag[2]-(e.clientX-drag[0])/(scale*zoom),drag[3]-(e.clientY-drag[1])/(scale*zoom)];draw()}
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Продолжить':'Пауза';if(data)render()}
+window.onresize=draw
+async function tick(){try{if(!paused){const r=await fetch('/state',{cache:'no-store'});const d=await r.json();if(!paused&&d.frame){data=d;render()}}}catch{$('live').textContent='Нет связи с картой'}finally{setTimeout(tick,1050)}}
+tick()
+</script></body></html>
