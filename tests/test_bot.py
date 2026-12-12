@@ -272,14 +272,19 @@ def test_dashboard_reads_only_recordings(tmp_path):
 
 
 def test_same_round_resume_and_no_cross_round_leak(tmp_path):
-    save_frame(tmp_path, frame(23, evacuationCells=[[10, 1]]), {})
-    bot = Bot(None, resume=tmp_path)
+    folder = tmp_path / "run"
+    folder.mkdir()
+    save_frame(folder, frame(23, evacuationCells=[[10, 1]]), {})
+    folder.with_suffix(".log").write_text("turn=23 accepted steps=424 dashes=31 recalls=4\n")
+    bot = Bot(None, resume=folder)
     bot.recover(frame(24))
     assert bot.world.exits == {(10, 1)}
     assert bot.world.round_id == "r"
-    other = Bot(None, resume=tmp_path)
+    assert bot.stats["steps"] == 424 and bot.stats["dashes"] == 31 and bot.stats["recalls"] == 4
+    other = Bot(None, resume=folder)
     other.recover(frame(0, roundId="new"))
     assert not other.world.exits
+    assert not other.stats
 
 
 def test_joint_dash_reserves_two_distinct_landings():

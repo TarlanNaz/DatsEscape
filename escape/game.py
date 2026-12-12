@@ -139,7 +139,7 @@ class Bot:
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
             for line in reversed(lines):
                 if line.startswith(f"turn={last['turnNo']} "):
-                    for key, value in re.findall(r"(steps|checked|cut|missed|dead|dashes)=(\d+)", line):
+                    for key, value in re.findall(r"(steps|checked|cut|missed|dead|dashes|recalls)=(\d+)", line):
                         self.stats[key] = int(value)
                     break
         self.emit(f"recovered turn={restored.turn} floor={len(restored.floor)}")
