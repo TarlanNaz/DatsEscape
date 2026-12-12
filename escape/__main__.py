@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--start-at", type=datetime.fromisoformat, help="first read at ISO date/time")
     parser.add_argument("--until", type=datetime.fromisoformat, help="stop at ISO date/time with timezone")
     parser.add_argument("--record", help="directory for anonymized arena snapshots")
+    parser.add_argument("--resume", type=Path, help="restore a recent recording from this round")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path, help="offline snapshot or directory of snapshots")
     mode.add_argument("--rounds", action="store_true")
@@ -67,7 +68,8 @@ def main():
                     if args.stop_file and Path(args.stop_file).exists():
                         return 0
                     time.sleep(min(delay, 1))
-            Bot(client, dry_run=args.dry_run, record=args.record).run(args.turns, args.stop_file, end)
+            Bot(client, dry_run=args.dry_run, record=args.record,
+                resume=args.resume).run(args.turns, args.stop_file, end)
     except AccessDenied:
         print("Access denied. Check the token and team status.")
         return 1

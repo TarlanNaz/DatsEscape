@@ -34,10 +34,24 @@ def valid_commands(a, body):
         if i not in squad or i in commanded:
             return False
         commanded.add(i)
-        if set(action) == {"id", "path"}:
-            if not 0 < len(action["path"]) <= squad[i]["speed"]:
+        if set(action) in ({"id", "path"}, {"id", "path", "target"}):
+            path = action["path"]
+            if not path:
                 return False
-            for step in action["path"]:
+            if "target" in action:
+                goal = next((e for e in a.get("enemy") or [] if e["id"] == action["target"]), None)
+                if (not goal or i not in (goal.get("seenBy") or [])
+                        or squad[i].get("dashCooldown") or path[-1] != goal["position"]):
+                    return False
+                path = path[:-1]
+                if len(path) > 11 + 2 * (squad[i].get("equipment") or {}).get("boots", 0):
+                    return False
+                x, y = path[-1] if path else ends[i]
+                if DIRECTIONS.get(squad[i]["facing"]) != (goal["position"][0]-x, goal["position"][1]-y):
+                    return False
+            elif len(path) > squad[i]["speed"]:
+                return False
+            for step in path:
                 if tuple(step) not in neighbors(ends[i]):
                     return False
                 ends[i] = tuple(step)
@@ -70,6 +84,8 @@ def save_frame(folder, a, names):
             for k in ("id", "mouseId"):
                 if k in obj:
                     item[k] = alias(obj[k])
+            if "seenBy" in obj:
+                item["seenBy"] = [alias(i) for i in obj["seenBy"] or []]
             snapshot[key].append(item)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -78,7 +94,7 @@ def save_frame(folder, a, names):
 
 
 class Bot:
-    def __init__(self, client, *, dry_run=False, record=None, emit=print):
+    def __init__(self, client, *, dry_run=False, record=None, emit=print, resume=None):
         self.client = client
         self.dry_run = dry_run
         self.record = record
@@ -88,6 +104,39 @@ class Bot:
         self.stats = Counter()
         self.need_logs = False
         self.reported = set()
+        self.resume = Path(resume) if resume else None
+
+    def recover(self, arena):
+        """Recover static observations after an explicit same-round restart."""
+        folder, self.resume = self.resume, None
+        files = list(folder.glob("entity-*-*.json"))
+        if not files:
+            return
+        newest = max(files, key=lambda p: p.stat().st_mtime)
+        if time.time() - newest.stat().st_mtime > 45:
+            return
+        last = json.loads(newest.read_text(encoding="utf-8"))
+        if last["size"] != arena["size"] or not 0 <= arena["turnNo"] - last["turnNo"] <= 30:
+            return
+        restored = World()
+        for path in sorted(folder.glob(last["roundId"] + "-*.json")):
+            snap = json.loads(path.read_text(encoding="utf-8"))
+            restored.observe(snap)
+            for m in snap.get("moves", []):
+                if m.get("reason") == "trap":
+                    restored.traps[tuple(m["position"])] = snap["turnNo"] - 1
+        restored.round_id = arena["roundId"]
+        restored.previous.clear()
+        self.world = restored
+        log = folder.with_suffix(".log")
+        if log.exists():
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+            for line in reversed(lines):
+                if line.startswith(f"turn={last['turnNo']} "):
+                    for key, value in re.findall(r"(steps|checked|cut|missed|dead|dashes)=(\d+)", line):
+                        self.stats[key] = int(value)
+                    break
+        self.emit(f"recovered turn={restored.turn} floor={len(restored.floor)}")
 
     def diagnostics(self, next_read):
         if not self.need_logs or self.dry_run or next_read - self.client.clock() < 0.6:
@@ -153,6 +202,7 @@ class Bot:
             result = r.outcome() if r.status else "late"
             if r.status:
                 self.stats["submitted"] += 1
+            self.stats["dashes"] += sum("target" in m for m in body["mice"])
             if result in ("unknown", "accepted"):
                 world.remember(body)
             if result == "rejected":
@@ -169,7 +219,8 @@ class Bot:
                   f"cargo={sum(map(money, mice))} floor={len(world.floor)} "
                   f"exits={len(world.exits)} steps={self.stats['steps']} "
                   f"cut={self.stats['cut']} missed={self.stats['missed']} "
-                  f"dead={self.stats['dead']} checked={self.stats['checked']}")
+                  f"dead={self.stats['dead']} checked={self.stats['checked']} "
+                  f"dashes={self.stats['dashes']} heals={sum('heal' in m for m in body['mice'])}")
         return next_read
 
     def run(self, turns=0, stop=None, until=None):
@@ -188,6 +239,11 @@ class Bot:
                     client.sleep(min(5, 0.5 * failures))
                     continue
                 failures = 0
+                if self.resume:
+                    try:
+                        self.recover(r.data)
+                    except (OSError, ValueError, KeyError):
+                        self.emit("map recovery skipped")
                 next_read = self.turn(r.data, started)
                 count += 1
                 self.diagnostics(next_read)

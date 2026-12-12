@@ -205,3 +205,54 @@ def test_final_session_confirmation_and_logs_are_redacted():
     assert bot.stats["steps"] == 4 and bot.stats["possible_exits"] == 1
     assert any("15 points" in line for line in output)
     assert "dummy" not in str(output) and "abcdef" not in str(output)
+
+
+def test_prioritize_healing_supply_and_discard_empty_cells():
+    w = World()
+    a = frame(mice=[mouse(hp=25)], cheese=[[6, 1]])
+    assert actions(a, w)[0]["path"][-1] == [6, 1]
+    assert actions(frame(2, mice=[mouse(pos=(6, 1), hp=25, pocket={"cheese": 1})]), w) == [
+        {"id": "a", "heal": 1}]
+    assert not w.cheese
+
+
+def test_visible_target_is_not_a_movement_step():
+    enemy = dict(id="rival", position=[5, 1], hp=25, facing="right", seenBy=["a"])
+    w = World()
+    a = frame(enemy=[enemy])
+    cmd = actions(a, w)[0]
+    assert cmd["target"] == "rival" and cmd["path"][-1] == [5, 1]
+    body = plan(w, a)
+    assert valid_commands(a, body)
+    w.remember(body)
+    assert w.previous_paths["a"][-1] == (4, 1)
+    assert not valid_commands(dict(a, mice=[mouse(facing="left")]), body)
+    assert not valid_commands(dict(a, enemy=[dict(enemy, seenBy=[])]), body)
+    for edit in (dict(seenBy=["b"]), dict(immunityTurns=1), dict(equipment={"armor": 1})):
+        assert "target" not in actions(frame(enemy=[dict(enemy, **edit)]))[0]
+    for m in (mouse(coins=1), mouse(dashCooldown=1)):
+        assert "target" not in actions(frame(mice=[m], enemy=[enemy]))[0]
+
+
+def test_dashboard_reads_only_recordings(tmp_path):
+    from escape.dashboard import Tracker
+    names = {}
+    tracker = Tracker(tmp_path)
+    assert not tracker.read()
+    save_frame(tmp_path, frame(evacuationCells=[[10, 1]]), names)
+    assert tracker.read()["exits"] == [(10, 1)]
+    save_frame(tmp_path, frame(2, mice=[mouse(pos=(4, 1))]), names)
+    state = tracker.read()
+    assert state["frame"]["mice"][0]["trail"] == [[1, 1], [4, 1]]
+    assert state["exits"] == [(10, 1)]
+
+
+def test_same_round_resume_and_no_cross_round_leak(tmp_path):
+    save_frame(tmp_path, frame(23, evacuationCells=[[10, 1]]), {})
+    bot = Bot(None, resume=tmp_path)
+    bot.recover(frame(24))
+    assert bot.world.exits == {(10, 1)}
+    assert bot.world.round_id == "r"
+    other = Bot(None, resume=tmp_path)
+    other.recover(frame(0, roundId="new"))
+    assert not other.world.exits

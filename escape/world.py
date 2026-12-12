@@ -26,6 +26,7 @@ class World:
     walls: set[Cell] = field(default_factory=set)
     exits: set[Cell] = field(default_factory=set)
     coins: dict[Cell, int] = field(default_factory=dict)
+    cheese: dict[Cell, int] = field(default_factory=dict)
     bags: dict[Cell, int] = field(default_factory=dict)
     traps: dict[Cell, int] = field(default_factory=dict)
     forbidden: set[Cell] = field(default_factory=set)
@@ -62,8 +63,9 @@ class World:
         visible.update(coins | bags | points(a, "cheese"))
         self.floor.update(visible)
         self.floor.difference_update(self.walls)
-        for items, current in ((self.coins, coins), (self.bags, bags)):
-            for p in items.keys() & visible - current:
+        for items, current in ((self.coins, coins), (self.bags, bags),
+                               (self.cheese, points(a, "cheese"))):
+            for p in (items.keys() & visible) - current:
                 items.pop(p)
             items.update(dict.fromkeys(current, self.turn))
         self.seen.update(visible)
@@ -104,5 +106,9 @@ class World:
                 self.traps[entrance] = self.turn
 
     def remember(self, body):
-        self.previous_paths = {m["id"]: list(map(tuple, m.get("path", [])))
-                               for m in body["mice"]}
+        self.previous_paths = {}
+        for m in body["mice"]:
+            path = m.get("path", [])
+            if "target" in m:
+                path = path[:-1]
+            self.previous_paths[m["id"]] = list(map(tuple, path))
