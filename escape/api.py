@@ -42,7 +42,7 @@ class Client:
     def __init__(self, token, *, final=False, transport=None,
                  clock=time.monotonic, sleep=time.sleep):
         self.clock, self.sleep = clock, sleep
-        self.sent = deque(maxlen=3)
+        self.completed = deque(maxlen=3)
         self.http = httpx.Client(
             base_url=FINAL if final else TEST,
             headers={"X-Auth-Token": token},
@@ -56,13 +56,12 @@ class Client:
         # A rolling window covers GET, POST, diagnostics and failed attempts.
         while True:
             now = self.clock()
-            ready = self.sent[0] + 1.04 if len(self.sent) == 3 else now
+            ready = self.completed[0] + 1.04 if len(self.completed) == 3 else now
             if deadline is not None and max(now, ready) >= deadline:
                 return Reply(0, None)
             if ready <= now:
                 break
             self.sleep(ready - now)
-        self.sent.append(self.clock())
         try:
             if body is None:
                 response = self.http.get("/api/" + path)
@@ -71,6 +70,10 @@ class Client:
         except httpx.HTTPError as error:
             # The exception text can carry private request details.
             return Reply(-1, None, type(error).__name__)
+        finally:
+            # Requests are synchronous. Counting from completion keeps a
+            # margin when a slow request is followed by faster ones.
+            self.completed.append(self.clock())
         if response.status_code in (401, 403):
             raise AccessDenied()
         if response.status_code == 429:

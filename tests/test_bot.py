@@ -174,6 +174,25 @@ def test_budget_diagnostics_and_deadline():
     c.close()
 
 
+def test_budget_uses_completion_time_when_network_latency_varies():
+    clock = Clock()
+    starts = []
+
+    def handler(req):
+        starts.append(clock())
+        if len(starts) == 1:
+            clock.sleep(.6)
+        return httpx.Response(200, json={})
+
+    c = Client("dummy", clock=clock, sleep=clock.sleep, transport=httpx.MockTransport(handler))
+    for path in ("arena", "move", "logs"):
+        c.request(path)
+    assert c.request("move", {}, deadline=1.5).status == 0
+    c.request("arena")
+    c.close()
+    assert starts == pytest.approx([0, .6, .6, 1.64])
+
+
 def test_recording_is_anonymous(tmp_path):
     a = frame(roundId="secret-round", mice=[mouse("secret-mouse")], token="secret")
     save_frame(tmp_path, a, {})
