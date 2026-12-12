@@ -27,6 +27,8 @@ def valid_commands(a, body):
     if any(a[k] != body[k] for k in ("roundId", "turnNo")):
         return False
     squad = {m["id"]: m for m in a.get("mice") or []}
+    if body.get("recall"):
+        return 0 < len(squad) <= 2 and not body["mice"]
     ends = {i: tuple(m["position"]) for i, m in squad.items()}
     commanded = set()
     for action in body["mice"]:
@@ -193,7 +195,7 @@ class Bot:
         if self.dry_run:
             self.emit(json.dumps(body))
             result = "preview"
-        elif not body["mice"]:
+        elif not body["mice"] and not body.get("recall"):
             result = "wait"
         elif not valid_commands(a, body):
             result = "invalid_plan"
@@ -203,6 +205,8 @@ class Bot:
             if r.status:
                 self.stats["submitted"] += 1
             self.stats["dashes"] += sum("target" in m for m in body["mice"])
+            if body.get("recall"):
+                self.stats["recalls"] += 1
             if result in ("unknown", "accepted"):
                 world.remember(body)
             if result == "rejected":
@@ -220,7 +224,8 @@ class Bot:
                   f"exits={len(world.exits)} steps={self.stats['steps']} "
                   f"cut={self.stats['cut']} missed={self.stats['missed']} "
                   f"dead={self.stats['dead']} checked={self.stats['checked']} "
-                  f"dashes={self.stats['dashes']} heals={sum('heal' in m for m in body['mice'])}")
+                  f"dashes={self.stats['dashes']} heals={sum('heal' in m for m in body['mice'])} "
+                  f"recalls={self.stats['recalls']}")
         return next_read
 
     def run(self, turns=0, stop=None, until=None):

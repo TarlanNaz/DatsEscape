@@ -20,18 +20,18 @@ def hazards_at(world):
     }
 
 
-def scoring_dash(world, mouse, enemies, reserved, taken):
-    """Only take a visible scoring opportunity. Never send a carrier on a detour."""
-    if mouse.get("dashCooldown") or money(mouse) or mouse.get("immunityTurns"):
-        return None
+def dash_choices(world, mouse, enemies, reserved):
+    """Possible end cells for one mouse, using only its personal field of view."""
+    if mouse.get("dashCooldown") or money(mouse):
+        return []
     facing = DIRECTIONS.get(mouse.get("facing"))
     if not facing:
-        return None
+        return []
     start = tuple(mouse["position"])
     reach = 11 + 2 * (mouse.get("equipment") or {}).get("boots", 0)
     options = {}
     for enemy in enemies:
-        if (enemy["id"] in taken or mouse["id"] not in (enemy.get("seenBy") or [])
+        if (mouse["id"] not in (enemy.get("seenBy") or [])
                 or enemy.get("immunityTurns") or (enemy.get("equipment") or {}).get("armor")):
             continue
         x, y = enemy["position"]
@@ -40,25 +40,52 @@ def scoring_dash(world, mouse, enemies, reserved, taken):
             continue
         other = DIRECTIONS.get(enemy.get("facing"))
         damage = 50 if facing == other else 20 if other == (-facing[0], -facing[1]) else 30
-        if 0 < enemy.get("hp", 100) <= damage:
-            options[end] = enemy
+        if enemy.get("hp", 0) > 0:
+            options[end] = (enemy, damage)
     if not options:
-        return None
-    blocked = hazards_at(world) | world.enemies | world.exits
+        return []
+    choices = []
+    blocked = hazards_at(world) | world.exits
     queue, seen = deque([(start, [])]), {start}
     while queue:
         p, path = queue.popleft()
         if p in options:
-            enemy = options[p]
-            reserved.add(p)
-            taken.add(enemy["id"])
-            return {"target": enemy["id"], "path": path + [enemy["position"]]}
+            enemy, damage = options.pop(p)
+            if p not in world.enemies or p == start:
+                cmd = {"id": mouse["id"], "target": enemy["id"], "path": path + [enemy["position"]]}
+                choices.append((enemy, damage, p, cmd))
+            if not options:
+                break
         if len(path) < reach:
             for q in neighbors(p):
                 if q in world.floor and q not in seen and q not in blocked:
                     queue.append((q, path + [list(q)]))
                     seen.add(q)
-    return None
+    return choices
+
+
+def scoring_moves(world, squad, enemies, reserved):
+    # One strike per direction. A shorter route wins a contested landing.
+    by_enemy = {}
+    for m in squad:
+        for enemy, damage, end, command in dash_choices(world, m, enemies, reserved):
+            spots = by_enemy.setdefault(enemy["id"], {})
+            if end not in spots or len(command["path"]) < len(spots[end][2]["path"]):
+                spots[end] = (damage, enemy["hp"], command)
+    attacks = {}
+    for spots in sorted(by_enemy.values(), key=lambda s: min(v[1] for v in s.values())):
+        group, dealt = [], 0
+        for end, (damage, hp, cmd) in sorted(spots.items(), key=lambda x: (-x[1][0], len(x[1][2]["path"]))):
+            if cmd["id"] in attacks or end in reserved - {world.previous[cmd["id"]]}:
+                continue
+            group.append((end, cmd))
+            dealt += damage
+            if dealt >= hp:
+                for p, action in group:
+                    attacks[action["id"]] = action
+                    reserved.add(p)
+                break
+    return attacks
 
 
 def choose(world, mouse, reserved, assigned, scouts):
@@ -73,44 +100,53 @@ def choose(world, mouse, reserved, assigned, scouts):
     cheese = (mouse.get("pocket") or {}).get("cheese", 0)
     # The next snapshot may expose more corridors. Limit work per mouse.
     parent = {start: None}
+    first_end = {start: start}
     queue = deque([(start, 0)])
     best, goal, mode = float("inf"), None, None
-    nearest_frontier = None
-    while queue and len(parent) <= 4800:
+    history = world.history[mouse["id"]]
+    stalled = len(history) >= 12 and distance(start, history[0]) < 22
+    horizon = 100 if stalled else 48
+    # Extend the search only when a mouse is circling or has a known exit.
+    while queue and len(parent) <= 5200:
         p, d = queue.popleft()
-        if nearest_frontier is not None and d > nearest_frontier + 48:
+        if d > horizon and goal is not None and not world.exits:
             break
         if d and p not in assigned and p not in reserved:
             score, kind = float("inf"), None
+            delta = hypot(p[0] - center[0], p[1] - center[1]) - radius
             if p in world.exits:
-                score, kind = d - (250 if cargo else 14), "exit"
+                score, kind = d - (2000 if cargo else 65), "exit"
             elif p in world.cheese and cheese < 2:
                 age = world.turn - world.cheese[p]
-                if age < 22 and d <= (30 if hp <= 50 else 16):
-                    score, kind = d + age - (85 if hp <= 50 else 40), "cheese"
+                if age < 30 and d <= (45 if hp <= 50 else 24):
+                    score, kind = 2*d + age + delta - (145 if hp <= 50 else 80), "cheese"
             elif p in world.coins and cargo < cap:
                 age = world.turn - world.coins[p]
-                if age < 60 and (not cargo or (hp > 50 and d <= speed * 2)):
-                    score, kind = d + age * 0.6 - (44 if not cargo else 18), "coin"
-            elif p in world.bags and cargo < cap:
+                if age < 30 and (not cargo or (hp > 50 and d <= speed * 2)):
+                    score, kind = 2*d + age + delta - (90 if not cargo else 65), "coin"
+            elif p in world.bags and (cargo < cap or cheese < 2) and world.visits[p] == 0:
                 age = world.turn - world.bags[p]
-                if age < 20 and d <= speed + 3:
-                    score, kind = d + age - 24, "bag"
+                if age < 26 and d <= 24:
+                    score, kind = 2*d + age + delta - (105 if hp <= 50 else 75), "bag"
             elif any(q not in world.seen and world.inside(q) for q in neighbors(p)):
-                nearest_frontier = nearest_frontier or d
-                delta = hypot(p[0] - center[0], p[1] - center[1]) - radius
-                spread = sum(max(0, 7 - distance(p, q)) for q in scouts)
-                score = (d + 2.4 * delta + 16 * world.visits[p]
-                         + (0.25 if cargo else 0.85) * spread)
+                spread = sum(max(0, 12 - distance(p, q)) for q in scouts)
+                score = (d + (3.1 if stalled else 2.4) * delta + 20 * world.visits[p]
+                         + (0.25 if cargo else 0.75) * spread)
+                if not stalled:
+                    u, v = first_end[p]
+                    score += 1.65 * (hypot(u - center[0], v - center[1]) - radius)
                 kind = "scout"
             if score < best:
                 best, goal, mode = score, p, kind
         if p in world.exits and d:
             continue
-        for q in neighbors(p):
-            if q in parent or q not in world.floor or q in hazards:
-                continue
+        # Among equally short branches, follow cells crossed by a scout first.
+        candidates = [q for q in neighbors(p) if q not in parent and q in world.floor and q not in hazards]
+        if len(candidates) > 1:
+            candidates.sort(key=world.crossed.__contains__, reverse=True)
+        for q in candidates:
             parent[q] = p
+            first_end[q] = q if d < speed else first_end[p]
             queue.append((q, d + 1))
 
     if goal is None:
@@ -127,6 +163,16 @@ def choose(world, mouse, reserved, assigned, scouts):
         p = parent[p]
     path.reverse()
     path = path[:speed]
+    if mode != "exit" and not (mode == "cheese" and hp <= 50):
+        for index, cell in enumerate(path):
+            if cell in reserved or cell in assigned or cell in world.enemies:
+                continue
+            if ((cell in world.cheese and cheese < 2)
+                    or (cell in world.coins and cargo < cap)
+                    or (cell in world.bags and world.visits[cell] == 0)):
+                path = path[:index + 1]
+                goal, mode = cell, "pickup"
+                break
     while path and (path[-1] in reserved or path[-1] in world.enemies):
         path.pop()
     if not path:
@@ -142,15 +188,25 @@ def choose(world, mouse, reserved, assigned, scouts):
 def plan(world, arena):
     squad = arena.get("mice") or []
     reserved = {tuple(m["position"]) for m in squad}
-    assigned, scouts, commands, taken = set(), [], [], set()
+    assigned, scouts, commands = set(), [], []
+    attacks = scoring_moves(world, squad, arena.get("enemy") or [], reserved)
+    if len(squad) == 1 and not attacks and world.party_age >= 20:
+        last = squad[0]
+        center = tuple((n - 1) / 2 for n in world.size)
+        history = world.history[last["id"]]
+        if (not money(last) and last["hp"] <= 50 and not (last.get("pocket") or {}).get("cheese")
+                and len(history) >= 12 and distance(history[0], history[-1]) < 22
+                and hypot(last["position"][0] - center[0], last["position"][1] - center[1]) > min(world.size)*0.32):
+            return {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": [], "recall": True}
     for m in sorted(squad, key=money, reverse=True):
+        if m["id"] in attacks:
+            commands.append(attacks[m["id"]])
+            continue
         cheese = (m.get("pocket") or {}).get("cheese", 0)
         if m["hp"] <= 50 and cheese and tuple(m["position"]) not in world.balls:
             action = {"heal": min(cheese, (100 - m["hp"] + 49) // 50)}
         else:
-            action = scoring_dash(world, m, arena.get("enemy") or [], reserved, taken)
-            if not action:
-                action = choose(world, m, reserved, assigned, scouts)
+            action = choose(world, m, reserved, assigned, scouts)
         if action:
             commands.append({"id": m["id"], **action})
     return {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": commands}

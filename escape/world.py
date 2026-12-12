@@ -1,6 +1,6 @@
 """State derived from arena snapshots. A map lives for exactly one round."""
 
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 
 type Cell = tuple[int, int]
@@ -31,6 +31,10 @@ class World:
     traps: dict[Cell, int] = field(default_factory=dict)
     forbidden: set[Cell] = field(default_factory=set)
     visits: Counter = field(default_factory=Counter)
+    crossed: Counter = field(default_factory=Counter)
+    party_age: int = 0
+    spawn: set[Cell] = field(default_factory=set)
+    history: dict = field(default_factory=dict)
     seen: set[Cell] = field(default_factory=set)
     balls: set[Cell] = field(default_factory=set)
     enemies: set[Cell] = field(default_factory=set)
@@ -52,7 +56,20 @@ class World:
         self.size = tuple(a["size"])
         self.exits.update(points(a, "evacuationCells"))
         self.walls.update(points(a, "walls"))
+        old = self.previous
         self.previous = {m["id"]: tuple(m["position"]) for m in a.get("mice") or []}
+        if not self.previous:
+            self.party_age = 0
+            self.spawn.clear()
+            self.history.clear()
+        else:
+            self.party_age += 1
+            if not old and len(self.previous) >= 5:
+                self.spawn = set(self.previous.values())
+            if self.party_age > 8:
+                self.forbidden.update(self.spawn - set(self.previous.values()))
+        for mid, position in self.previous.items():
+            self.history.setdefault(mid, deque(maxlen=13)).append(position)
         self.previous_paths = {}
         self.visits.update(self.previous.values())
         self.enemies = {tuple(m["position"]) for m in a.get("enemy") or []}
@@ -93,6 +110,7 @@ class World:
             return
         self.floor.update(path[:n])
         self.seen.update(path[:n])
+        self.crossed.update(path[:n])
         if n < len(path) and reason in ("wall", "border", "spawn"):
             blocked = path[n]
             if reason == "spawn":

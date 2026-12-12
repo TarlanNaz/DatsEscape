@@ -256,3 +256,27 @@ def test_same_round_resume_and_no_cross_round_leak(tmp_path):
     other = Bot(None, resume=tmp_path)
     other.recover(frame(0, roundId="new"))
     assert not other.world.exits
+
+
+def test_joint_dash_reserves_two_distinct_landings():
+    a = frame(mice=[mouse("a", (1, 1)), mouse("b", (8, 1), facing="left")],
+              enemy=[dict(id="rival", position=[5, 1], hp=60, facing="up", seenBy=["a", "b"])])
+    w = World()
+    result = actions(a, w)
+    assert len(result) == 2 and all(m.get("target") == "rival" for m in result)
+    assert valid_commands(a, plan(w, a))
+    a["enemy"][0]["seenBy"] = ["b"]
+    assert not any("target" in m for m in actions(a))
+
+
+def test_recall_only_when_stranded_empty_and_hurt():
+    w = World()
+    for i in range(20):
+        a = frame(i, coins=[], mice=[mouse(hp=25)])
+        w.observe(a)
+    body = plan(w, a)
+    assert body.get("recall") and valid_commands(a, body)
+    assert not valid_commands(dict(a, mice=[mouse(k) for k in "abc"]), body)
+    b = frame(20, mice=[mouse(hp=25, coins=1)])
+    w.observe(b)
+    assert not plan(w, b).get("recall")
