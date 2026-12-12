@@ -1,0 +1,8 @@
+{
+  "roundId": "round-a",
+  "turnNo": 55,
+  "size": [823, 823],
+  "nextTurnIn": 1.391,
+  "mice": [{"position": [783, 341], "facing": "down", "hp": 50, "speed": 8, "immunityTurns": 1, "dashCooldown": 0, "pocket": {"cheese": 0, "coins": 0}, "equipment": {"boots": 0, "belt": 0, "armor": 0, "cap": 0}, "id": "entity-2"}],
+  "moves": [{"action": "move", "requested": 4, "steps": 2, "completed": false, "reason": "trap", "alive": true, "position": [783, 341], "facing": "down", "mouseId": "entity-2"}]
+}

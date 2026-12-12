@@ -1,0 +1,7 @@
+{
+  "roundId": "round-a",
+  "turnNo": 50,
+  "size": [823, 823],
+  "nextTurnIn": 1.365,
+  "mice": [{"position": [797, 326], "facing": "up", "hp": 100, "speed": 8, "immunityTurns": 4, "dashCooldown": 0, "pocket": {"cheese": 0, "coins": 0}, "equipment": {"boots": 0, "belt": 0, "armor": 0, "cap": 0}, "id": "entity-6"}]
+}
