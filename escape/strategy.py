@@ -20,6 +20,32 @@ def hazards_at(world):
     }
 
 
+def avoid_spawn_detour(world, start, path, blocked, center, limit):
+    """Keep the original landing and distance if a shortest route skirts a spawn."""
+    cx, cy = center
+
+    def inside(p):
+        return hypot(p[0]-cx, p[1]-cy) <= limit
+
+    if len(path) < 2 or not inside(start) or not inside(path[-1]) or all(map(inside, path)):
+        return path
+    end = tuple(path[-1])
+    queue, seen = deque([(start, [])]), {start}
+    while queue:
+        p, prefix = queue.popleft()
+        for q in neighbors(p):
+            if q in seen or q in blocked or q in world.walls or not inside(q):
+                continue
+            if len(prefix) + 1 + distance(q, end) > len(path):
+                continue
+            if q == end:
+                return prefix + [list(q)]
+            if q in world.floor:
+                seen.add(q)
+                queue.append((q, prefix + [list(q)]))
+    return path
+
+
 def dash_choices(world, mouse, enemies, reserved, protect_cargo=True, ring=None):
     """Possible end cells for one mouse, using only its personal field of view."""
     if mouse.get("dashCooldown") or (protect_cargo and money(mouse)):
@@ -53,7 +79,10 @@ def dash_choices(world, mouse, enemies, reserved, protect_cargo=True, ring=None)
         if p in options:
             enemy, damage = options.pop(p)
             if p not in world.enemies or p == start:
-                cmd = {"id": mouse["id"], "target": enemy["id"], "path": path + [enemy["position"]]}
+                route = path
+                if ring and world.size == (823, 823):
+                    route = avoid_spawn_detour(world, start, path, blocked, (cx, cy), ring + 2.1)
+                cmd = {"id": mouse["id"], "target": enemy["id"], "path": route + [enemy["position"]]}
                 choices.append((enemy, damage, p, cmd))
             if not options:
                 break

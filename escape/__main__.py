@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--final", action="store_true", help="use the official scoring server")
     parser.add_argument("--dry-run", action="store_true", help="read arena but do not submit")
     parser.add_argument("--turns", type=int, default=0, help="cap number of snapshots (0: unlimited)")
+    parser.add_argument("--last-turn", type=int, help="expected last turn number for patrol recall decisions")
     parser.add_argument("--stop-file", help="exit between turns if this file appears")
     parser.add_argument("--start-at", type=datetime.fromisoformat, help="first read at ISO date/time")
     parser.add_argument("--until", type=datetime.fromisoformat, help="stop at ISO date/time with timezone")
@@ -38,7 +39,8 @@ def main():
         for file in files:
             frame = json.loads(file.read_text(encoding="utf-8-sig"))
             if world.observe(frame):
-                body = (patrol if args.strategy == "patrol" else plan)(world, frame)
+                body = (patrol(world, frame, last_turn=args.last_turn) if args.strategy == "patrol"
+                        else plan(world, frame))
                 print(json.dumps(body))
         return 0
     token = os.environ.get("DATS_TOKEN", "").strip()
@@ -72,7 +74,8 @@ def main():
                         return 0
                     time.sleep(min(delay, 1))
             Bot(client, dry_run=args.dry_run, record=args.record,
-                resume=args.resume, strategy=args.strategy, mode_file=args.mode_file).run(
+                resume=args.resume, strategy=args.strategy, mode_file=args.mode_file,
+                last_turn=args.last_turn).run(
                     args.turns, args.stop_file, end)
     except AccessDenied:
         print("Access denied. Check the token and team status.")

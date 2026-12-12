@@ -98,7 +98,7 @@ def save_frame(folder, a, names):
 
 class Bot:
     def __init__(self, client, *, dry_run=False, record=None, emit=print, resume=None,
-                 strategy="collect", mode_file=None):
+                 strategy="collect", mode_file=None, last_turn=None):
         self.client = client
         self.dry_run = dry_run
         self.record = record
@@ -111,6 +111,7 @@ class Bot:
         self.resume = Path(resume) if resume else None
         self.strategy = strategy
         self.mode_file = Path(mode_file) if mode_file else None
+        self.last_turn = last_turn
 
     def recover(self, arena):
         """Recover static observations after an explicit same-round restart."""
@@ -202,7 +203,8 @@ class Bot:
                     self.strategy = choice
             except (OSError, UnicodeError):
                 pass
-        body = (patrol if self.strategy == "patrol" else plan)(world, a)
+        body = (patrol(world, a, last_turn=self.last_turn) if self.strategy == "patrol"
+                else plan(world, a))
         if self.dry_run:
             self.emit(json.dumps(body))
             result = "preview"

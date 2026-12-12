@@ -1,6 +1,7 @@
 from escape.world import World
 from escape.patrol import patrol, exposure, sight_value, defensive_turn
 from escape.game import valid_commands
+from escape.strategy import avoid_spawn_detour
 
 
 def sample():
@@ -44,6 +45,11 @@ def test_no_patrol_recall_with_three_active_mice():
     a["mice"].pop()
     w.observe(a)
     assert patrol(w, a)["recall"]
+    assert patrol(w, a, last_turn=a["turnNo"] + 11)["recall"]
+    for remaining in (10, 4, 0):
+        body = patrol(w, a, last_turn=a["turnNo"] + remaining)
+        assert not body.get("recall") and len(body["mice"]) == 2
+        assert valid_commands(a, body)
 
 
 def test_exposure_prefers_the_blind_side_and_facing_an_opponent():
@@ -156,3 +162,15 @@ def test_new_party_can_leave_spawn_previously_blocked_from_outside():
     assert valid_commands(a, body)
     assert len(body["mice"]) == 7
     assert all([411, 15] in action["path"] for action in body["mice"])
+
+
+def test_dash_avoids_spawn_gate_only_with_equal_length_alternative():
+    w = World()
+    w.floor = {(x, y) for x in range(3) for y in (2, 3)}
+    original = [[1, 3], [2, 3], [2, 2]]
+    start = (0, 3)
+    assert avoid_spawn_detour(w, start, original, set(), (0, 0), 3.1) == [
+        [0, 2], [1, 2], [2, 2]]
+    assert avoid_spawn_detour(w, start, original, {(0, 2)}, (0, 0), 3.1) == original
+    w.walls.add((1, 2))
+    assert avoid_spawn_detour(w, start, original, set(), (0, 0), 3.1) == original

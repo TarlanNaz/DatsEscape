@@ -224,7 +224,7 @@ def position(world, m, foes, reserved, directions, ring, center):
     return {"path": path}
 
 
-def patrol(world, arena):
+def patrol(world, arena, *, last_turn=None):
     from .strategy import plan
     mice = arena.get("mice") or []
     enemies = arena.get("enemy") or []
@@ -237,7 +237,10 @@ def patrol(world, arena):
     reserved = set(world.previous.values())
     hits = group_dash(world, mice, enemies, reserved)
     body = {"roundId": arena["roundId"], "turnNo": arena["turnNo"], "mice": []}
-    if (len(mice) <= 2 and world.party_age > 10 and not hits
+    # A recall costs the survivors and five turns before a fresh party can
+    # even start leaving spawn. Preserve the squad for the closing turns.
+    closing = last_turn is not None and 0 <= last_turn - arena["turnNo"] <= 10
+    if (not closing and len(mice) <= 2 and world.party_age > 10 and not hits
             and not any(money(m) >= 3 for m in mice)):
         return dict(body, recall=True)
     directions = []
