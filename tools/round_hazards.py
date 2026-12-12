@@ -21,6 +21,7 @@ class Frame:
     balls: list
     cheese: list
     walls: set
+    paths: dict
 
     @classmethod
     def read(cls, arena):
@@ -31,6 +32,7 @@ class Frame:
             [t for t in arena.get("traps") or [] if t["type"] == "ball"],
             arena.get("cheese") or [],
             set(map(tuple, arena.get("walls") or [])),
+            arena.get("acceptedPaths") or {},
         )
 
 

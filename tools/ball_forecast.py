@@ -49,10 +49,28 @@ def unavoidable(start, end, steps, facing, danger, walls, size):
     return end in danger or penultimate not in frontier
 
 
+def matches_result(path, start, end, move, walls, size):
+    """Use a recorded route only when the next snapshot confirms its execution."""
+    if (not isinstance(path, list) or not path or len(path) != move["steps"]
+            or move.get("requested", len(path)) != len(path)
+            or move.get("position", list(end)) != list(end)):
+        return False
+    previous = start
+    for cell in path:
+        if (not isinstance(cell, list) or len(cell) != 2 or not all(type(v) is int for v in cell)
+                or not (0 <= cell[0] < size[0] and 0 <= cell[1] < size[1])
+                or tuple(cell) in walls or distance(previous, cell) != 1):
+            return False
+        direction = cell[0] - previous[0], cell[1] - previous[1]
+        previous = tuple(cell)
+    return previous == end and direction == DIRECTIONS[move["facing"]]
+
+
 def compare(frames, size):
     """Compare prediction horizons using only data available before each move."""
     reports = {age: Counter(loss_75=0, unchanged=0, warned_loss_75=0, warned_unchanged=0)
                for age in HORIZONS}
+    sources = Counter(recorded=0, inferred=0, inconsistent=0)
     walls = set()
     for i, (before, after) in enumerate(pairwise(frames)):
         walls.update(before.walls)
@@ -80,10 +98,26 @@ def compare(frames, size):
             loss = mouse["hp"] - new["hp"]
             if loss not in (0, 75):
                 continue
+            start, end = tuple(mouse["position"]), tuple(new["position"])
+            route = None
+            if mid in before.paths:
+                path = before.paths[mid]
+                if not matches_result(path, start, end, move, walls, size):
+                    sources["inconsistent"] += 1
+                    continue
+                route = set(map(tuple, path))
+            sources["recorded" if route is not None else "inferred"] += 1
             label = "loss_75" if loss == 75 else "unchanged"
             for age, danger in forecasts.items():
                 reports[age][label] += 1
-                if danger and unavoidable(tuple(mouse["position"]), tuple(new["position"]),
-                                          move["steps"], move["facing"], danger, walls, size):
+                if not danger:
+                    continue
+                if route is not None:
+                    warned = not danger.isdisjoint(route)
+                else:
+                    warned = unavoidable(start, end, move["steps"], move["facing"],
+                                         danger, walls, size)
+                if warned:
                     reports[age]["warned_" + label] += 1
+    reports["paths"] = sources
     return reports

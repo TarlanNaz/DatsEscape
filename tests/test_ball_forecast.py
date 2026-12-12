@@ -55,3 +55,30 @@ def test_control_group_excludes_caps_and_incomplete_moves():
                              facing="right", steps=1) for i in range(3)])
     counts = analyze([before, after])["ball_forecast"]
     assert counts[0]["unchanged"] == counts[0]["warned_unchanged"] == 1
+
+
+def test_confirmed_path_resolves_ambiguous_movement():
+    before = dict(roundId="r", turnNo=7, size=[9, 9],
+                  mice=[dict(id="m", position=[0, 0], hp=100)],
+                  traps=[dict(type="ball", position=[1, 0], facing="right")])
+    after = dict(roundId="r", turnNo=8, size=[9, 9],
+                 mice=[dict(id="m", position=[2, 1], hp=25)],
+                 moves=[dict(mouseId="m", action="move", completed=True, alive=True,
+                             steps=3, requested=3, position=[2, 1], facing="right")])
+    legacy = analyze([before, after])["ball_forecast"]
+    assert legacy["paths"]["inferred"] == 1
+    assert legacy[0]["warned_loss_75"] == 0
+
+    # Both paths have the same endpoints and final direction. Only one crossed.
+    for path, warnings in [([[1, 0], [1, 1], [2, 1]], 1), ([[0, 1], [1, 1], [2, 1]], 0)]:
+        before["acceptedPaths"] = {"m": path}
+        report = analyze([before, after])["ball_forecast"]
+        assert report["paths"]["recorded"] == 1
+        assert report[0]["warned_loss_75"] == warnings
+
+    for path in [[], [[0, 1], [2, 0], [2, 1]], [[1, 0], [2, 0], [2, 1]],
+                 [[1, 0], [1, 1], [1, 2]], [[True, 0], [1, 1], [2, 1]]]:
+        before["acceptedPaths"] = {"m": path}
+        report = analyze([before, after])["ball_forecast"]
+        assert report["paths"] == {"inconsistent": 1, "recorded": 0, "inferred": 0}
+        assert report[0]["loss_75"] == 0
