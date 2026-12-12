@@ -1,0 +1,1 @@
+"""DatsEscape squad bot."""
