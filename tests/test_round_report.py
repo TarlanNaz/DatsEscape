@@ -5,9 +5,9 @@ import pytest
 from tools.round_report import main, summarize
 
 
-def snapshot(folder, turn, moves=None, alias="entity-0"):
+def snapshot(folder, turn, moves=None, alias="entity-0", **fields):
     folder.mkdir(exist_ok=True)
-    frame = {"roundId": alias, "turnNo": turn}
+    frame = {"roundId": alias, "turnNo": turn, **fields}
     if moves is not None:
         frame["moves"] = moves
     path = folder / f"{alias}-{turn:06d}.json"
@@ -16,7 +16,7 @@ def snapshot(folder, turn, moves=None, alias="entity-0"):
 
 
 def move(action, steps=0, reason=None, alive=True):
-    return dict(action=action, completed=not reason, reason=reason, steps=steps, alive=alive)
+    return dict(mouseId="a", action=action, completed=not reason, reason=reason, steps=steps, alive=alive)
 
 
 def test_count_observed_actions_and_separate_recall(tmp_path):
@@ -75,6 +75,48 @@ def test_switch_uses_previous_accepted_mode_across_files_and_restarts(tmp_path):
     assert r.by_strategy["patrol"].finished == 1
     assert r.by_strategy["patrol-push"].dash_cuts == {"collision": 1}
     assert "patrol-guard" not in r.by_strategy
+
+
+def test_recall_uses_actual_coins_and_requires_five_empty_turns(tmp_path):
+    folder = tmp_path / "recalls"
+    pair = [{"id": "a", "pocket": {"coins": 2}}, {"id": "b", "pocket": {"coins": 3}}]
+    for turn in (10, 20, 30):
+        snapshot(folder, turn, mice=pair)
+        snapshot(folder, turn + 1, [move("recall", 0, "recalled", False)])
+        for delay in range(2, 6):
+            if turn != 30 or delay != 3:
+                snapshot(folder, turn + delay)
+        size = 6 if turn == 20 else 7
+        snapshot(folder, turn + 6, mice=[{"id": str(i)} for i in range(size)])
+    folder.with_suffix(".log").write_text(
+        "turn=10 accepted actions=0/2\nturn=20 accepted actions=0/2\n"
+        "turn=30 accepted actions=0/2\n", encoding="utf-8")
+    obs = summarize([folder]).observed
+    assert (obs.recalls, obs.windows, obs.returns) == (3, 2, 1)
+    assert obs.recalled_coins == 6 and obs.vanished == 3
+
+
+def test_dash_matches_only_the_personal_view_and_original_facing(tmp_path):
+    mouse = {"id": "a", "facing": "left", "dashCooldown": 0, "pocket": {"coins": 1}}
+    dash = dict(move("dash", 3), position=[4, 5])
+    target = {"position": [3, 5], "seenBy": ["a"]}
+    snapshot(tmp_path, 1, mice=[mouse], enemy=[target])
+    snapshot(tmp_path, 2, [dash], mice=[mouse], enemy=[dict(target, seenBy=["b"])])
+    snapshot(tmp_path, 3, [dash], mice=[dict(mouse, facing="right", dashCooldown=1)], enemy=[target])
+    snapshot(tmp_path, 4, [dash], mice=[mouse])
+    snapshot(tmp_path, 5, [move("dash", 2, "spawn")], mice=[mouse])
+    obs = summarize([tmp_path]).observed
+    assert (obs.dashes, obs.ready, obs.carrying) == (4, 3, 4)
+    assert (obs.finished, obs.matching_targets) == (3, 1)
+
+
+def test_same_alias_in_other_process_is_not_a_paired_observation(tmp_path):
+    first, second = tmp_path / "old", tmp_path / "new"
+    snapshot(first, 1, mice=[{"id": "a", "pocket": {"coins": 4}}, {"id": "b"}])
+    snapshot(second, 2, [move("recall", 0, "recalled", False)])
+    r = summarize([first, second])
+    assert r.actions.recalled == 1
+    assert r.observed.recalled_coins == 0 and r.observed.vanished == 0
 
 
 def test_cli_separates_rounds_and_counts_only_logged_plans(tmp_path, capsys):

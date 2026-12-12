@@ -7,6 +7,14 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+DIRECTIONS = {"right": (1, 0), "left": (-1, 0), "up": (0, -1), "down": (0, 1)}
+
+
+def recalled(move):
+    return move.get("reason") == "recalled" or (
+        move["action"] == "recall" and not move.get("reason") and move["alive"] is False
+    )
+
 
 @dataclass
 class Actions:
@@ -24,7 +32,7 @@ class Actions:
         alive, completed = move["alive"], move["completed"]
         if not isinstance(alive, bool) or not isinstance(completed, bool):
             raise TypeError("alive and completed must be booleans")
-        if reason == "recalled" or (action == "recall" and reason == "other" and not alive):
+        if recalled(move):
             self.recalled += 1
         elif not alive:
             self.deaths[reason] += 1
@@ -46,10 +54,62 @@ class Actions:
 
 
 @dataclass
+class Observations:
+    """Checks that need the same mouse aliases on consecutive snapshots."""
+
+    vanished: int = 0
+    recalled_coins: int = 0
+    recalls: int = 0
+    windows: int = 0
+    returns: int = 0
+    dashes: int = 0
+    carrying: int = 0
+    ready: int = 0
+    finished: int = 0
+    matching_targets: int = 0
+
+    def compare(self, before, enemies, after, moves):
+        explained = {m["mouseId"] for m in moves}
+        self.vanished += len(before.keys() - after.keys() - explained)
+        for move in moves:
+            mid = move["mouseId"]
+            if mid not in before:
+                continue
+            mouse = before[mid]
+            coins = (mouse.get("pocket") or {}).get("coins", 0)
+            if recalled(move):
+                self.recalled_coins += coins
+            if move["action"] != "dash":
+                continue
+            self.dashes += 1
+            self.carrying += coins > 0
+            self.ready += mouse.get("dashCooldown") == 0
+            if move["completed"]:
+                self.finished += 1
+                # The submitted target is absent from the recordings. Check
+                # for a compatible visible enemy, not a confirmed hit.
+                dx, dy = DIRECTIONS[mouse["facing"]]
+                x, y = move["position"]
+                self.matching_targets += any(
+                    enemy["position"] == [x + dx, y + dy]
+                    and mid in (enemy.get("seenBy") or [])
+                    for enemy in enemies
+                )
+
+    def check_recall(self, turn, mice):
+        self.recalls += 1
+        if all(t in mice for t in range(turn + 1, turn + 7)):
+            self.windows += 1
+            if all(not mice[t] for t in range(turn + 1, turn + 6)) and len(mice[turn + 6]) == 7:
+                self.returns += 1
+
+
+@dataclass
 class RoundReport:
     turns: set[int] = field(default_factory=set)
     outcomes: Counter[str] = field(default_factory=Counter)
     actions: Actions = field(default_factory=Actions)
+    observed: Observations = field(default_factory=Observations)
     by_strategy: dict[str, Actions] = field(default_factory=dict)
     no_snapshot: list[int] = field(default_factory=list)
     empty_moves: list[int] = field(default_factory=list)
@@ -69,47 +129,64 @@ def read_log(folder: Path):
                 match = re.match(r"turn=(\d+) (\w+)\b", line)
                 if match:
                     mode = re.search(r"\bstrategy=([\w-]+)", line)
-                    commands.setdefault(int(match[1]), (match[2], mode[1] if mode else None))
+                    recall = bool(re.search(r"\bactions=0/[12]\b", line))
+                    commands.setdefault(int(match[1]), (match[2], mode[1] if mode else None, recall))
     return commands
+
+
+def read_recording(folder, report, results):
+    """Keep aliases local to the process which recorded the frames."""
+    round_id = None
+    mice, enemies = {}, {}
+    for path in folder.glob("entity-*-*.json"):
+        try:
+            arena = json.loads(path.read_text(encoding="utf-8-sig"))
+            turn = arena["turnNo"]
+            if type(turn) is not int or turn < 0 or not isinstance(arena["roundId"], str):
+                raise TypeError("invalid turn or round")
+            if round_id is not None and arena["roundId"] != round_id:
+                raise ValueError(f"{folder.name}: несколько раундов в одной записи")
+            round_id = arena["roundId"]
+            if turn in report.turns:
+                raise ValueError(f"{folder.name}: повтор хода {turn}")
+            report.turns.add(turn)
+            mice[turn] = {m["id"]: m for m in arena.get("mice") or []}
+            enemies[turn] = arena.get("enemy") or []
+            moves = arena.get("moves", [])
+            if not isinstance(moves, list):
+                raise TypeError("invalid move list")
+            for move in moves:
+                report.actions.record_move(move)
+            results[turn] = moves
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise ValueError(f"{path.name}: повреждённый снимок") from error
+    if not mice:
+        raise ValueError(f"{folder.name}: нет снимков")
+    for n in mice:
+        if n + 1 in mice:
+            try:
+                report.observed.compare(mice[n], enemies[n], mice[n + 1], results[n + 1])
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"{folder.name}: повреждена пара ходов {n}–{n+1}") from error
+    return mice
 
 
 def summarize(folders: list[Path]) -> RoundReport:
     """Combine explicitly grouped, disjoint recordings of a single round."""
     report = RoundReport()
-    accepted = {}
-    results = {}
+    accepted, results = {}, {}
     for folder in folders:
-        # The bot starts a new alias table on every launch. The same alias
-        # across processes is neither necessary nor sufficient to join them.
-        round_id = None
+        mice = read_recording(folder, report, results)
         commands = read_log(folder)
-        for path in folder.glob("entity-*-*.json"):
-            try:
-                arena = json.loads(path.read_text(encoding="utf-8-sig"))
-                turn = arena["turnNo"]
-                if type(turn) is not int or turn < 0 or not isinstance(arena["roundId"], str):
-                    raise TypeError("invalid turn or round")
-                if round_id is not None and arena["roundId"] != round_id:
-                    raise ValueError(f"{folder.name}: несколько раундов в одной записи")
-                round_id = arena["roundId"]
-                if turn in report.turns:
-                    raise ValueError(f"{folder.name}: повтор хода {turn}")
-                report.turns.add(turn)
-                if turn in commands:
-                    outcome, mode = commands[turn]
-                    report.outcomes[outcome] += 1
-                    if outcome == "accepted":
-                        accepted[turn] = mode
-                moves = arena.get("moves", [])
-                if not isinstance(moves, list):
-                    raise TypeError("invalid move list")
-                for move in moves:
-                    report.actions.record_move(move)
-                results[turn] = moves
-            except (KeyError, TypeError, json.JSONDecodeError) as error:
-                raise ValueError(f"{path.name}: повреждённый снимок") from error
-        if round_id is None:
-            raise ValueError(f"{folder.name}: нет снимков")
+        for n in mice:
+            if n not in commands:
+                continue
+            outcome, mode, recall = commands[n]
+            report.outcomes[outcome] += 1
+            if outcome == "accepted":
+                accepted[n] = mode
+                if recall:
+                    report.observed.check_recall(n, mice)
     # A mode switch on turn N+1 cannot change who planned turn N.
     for turn, mode in sorted(accepted.items()):
         if turn + 1 not in results:
@@ -163,6 +240,14 @@ def main(argv=None):
         for mode, actions in sorted(r.by_strategy.items()):
             print(f"  {mode} – рывки {ratio(actions.finished, actions.dashes)}, "
                   f"погибло {actions.deaths.total()}, отозвано {actions.recalled}")
+        obs = r.observed
+        print(f"  Исчезли без результата на соседних снимках {obs.vanished}")
+        if total:
+            print(f"  Принято запросов отзыва {obs.recalls}, полный отряд на N + 6 "
+                  f"{ratio(obs.returns, obs.windows)}")
+        print(f"  Монет у отозванных {obs.recalled_coins}, рывков с грузом {obs.carrying}")
+        print(f"  Рывки без перезарядки {ratio(obs.ready, obs.dashes)}, "
+              f"цель в личном обзоре по направлению головы {ratio(obs.matching_targets, obs.finished)}")
 
 
 if __name__ == "__main__":
