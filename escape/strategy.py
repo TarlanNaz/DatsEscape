@@ -20,7 +20,7 @@ def hazards_at(world):
     }
 
 
-def dash_choices(world, mouse, enemies, reserved, protect_cargo=True):
+def dash_choices(world, mouse, enemies, reserved, protect_cargo=True, ring=None):
     """Possible end cells for one mouse, using only its personal field of view."""
     if mouse.get("dashCooldown") or (protect_cargo and money(mouse)):
         return []
@@ -47,6 +47,7 @@ def dash_choices(world, mouse, enemies, reserved, protect_cargo=True):
     choices = []
     blocked = hazards_at(world) | world.exits
     queue, seen = deque([(start, [])]), {start}
+    cx, cy = ((n - 1) / 2 for n in world.size)
     while queue:
         p, path = queue.popleft()
         if p in options:
@@ -56,11 +57,17 @@ def dash_choices(world, mouse, enemies, reserved, protect_cargo=True):
                 choices.append((enemy, damage, p, cmd))
             if not options:
                 break
-        if len(path) < reach:
+        if len(path) < reach and p in world.floor:
             for q in neighbors(p):
-                if q in world.floor and q not in seen and q not in blocked:
-                    queue.append((q, path + [list(q)]))
-                    seen.add(q)
+                if q in seen or q in blocked or q in world.walls:
+                    continue
+                if q not in world.floor:
+                    # The target can obscure the last square of a dash.
+                    # Only infer that single cell in the open part of the ring.
+                    if ring is None or q not in options or abs(hypot(q[0]-cx, q[1]-cy) - ring) > 1.4:
+                        continue
+                queue.append((q, path + [list(q)]))
+                seen.add(q)
     return choices
 
 

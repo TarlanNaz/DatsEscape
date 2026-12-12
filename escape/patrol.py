@@ -12,8 +12,10 @@ def group_dash(world, mice, enemies, reserved):
     # Score combinations, including partial damage when a second mouse can
     # follow next turn. Do not spend two commands on the same landing cell.
     possible = {}
+    ring = (min(world.size) - 1) / 2 - 17.5
     for mouse in mice:
-        for foe, damage, end, cmd in dash_choices(world, mouse, enemies, reserved, protect_cargo=False):
+        for foe, damage, end, cmd in dash_choices(world, mouse, enemies, reserved,
+                                                  protect_cargo=False, ring=ring):
             options = possible.setdefault(foe["id"], (foe["hp"], {}))[1]
             if end not in options or len(cmd["path"]) < len(options[end][1]["path"]):
                 options[end] = damage, cmd
@@ -42,6 +44,20 @@ def group_dash(world, mice, enemies, reserved):
     return hits
 
 
+def exposure(cell, heading, threats):
+    """Approximate next-turn risk from visible opponents on the open ring."""
+    x, y = cell
+    dx, dy = heading
+    cost = 0
+    for ex, ey, vx, vy in threats:
+        ox, oy = x - ex, y - ey
+        if abs(ox) + abs(oy) > 11 or ox*vx + oy*vy < 0:
+            continue
+        # A mouse directly in front of this opponent can be struck next turn.
+        cost += 3 + 1.5 * (dx*vx + dy*vy)
+    return cost
+
+
 def position(world, m, foes, reserved, directions, ring, center):
     start = tuple(m["position"])
     cx, cy = center
@@ -50,6 +66,9 @@ def position(world, m, foes, reserved, directions, ring, center):
     tx, ty = -ry / length, rx / length
     danger = hazards_at(world)
     budget = m["speed"]
+    cooling = m.get("dashCooldown", 0) > 1
+    threats = [(*e["position"], *DIRECTIONS[e["facing"]]) for e in foes
+               if e.get("dashCooldown", 0) <= 1 and distance(e["position"], start) <= budget + 11]
     nearby = sorted((e for e in foes if e.get("immunityTurns", 0) <= 2
                      and distance(e["position"], start) <= budget + 15),
                     key=lambda e: (e.get("immunityTurns", 0), e["hp"] / 12 + distance(start, e["position"])))
@@ -85,14 +104,24 @@ def position(world, m, foes, reserved, directions, ring, center):
                 dist = abs(x - ex) + abs(y - ey)
                 ahead = (ex - x) * dx + (ey - y) * dy
                 aligned = direction == target["facing"]
-                value += -1.7 * abs(dist - 4) + (9 if ahead >= 0 else -8)
-                value += (5 if aligned else 0) - 6 * directions.count(direction)
-                if ahead > 0:
-                    value += 2
-                if m.get("dashCooldown", 0) > 1:
-                    value += .65 * progress - max(0, 6 - dist)
+                vx, vy = DIRECTIONS[target["facing"]]
+                behind = (ex-x)*vx + (ey-y)*vy
+                if cooling:
+                    value += 1.15 * progress - .6 * abs(dist - 7) + 1.4 * forward
+                else:
+                    value += -1.6 * abs(dist - 4) + (9 if ahead >= 0 else -8)
+                    value += (6 if aligned else 0) - 5 * directions.count(direction)
+                    if ahead > 0:
+                        value += 2
+                    if behind > 0:
+                        value += 4
+                    if ahead > 0 and dist - ahead == 0:
+                        value += 1
             else:
                 value += 1.5 * progress + 3.5 * forward
+            if m.get("immunityTurns", 0) <= 1:
+                risk = exposure(q, (dx, dy), threats)
+                value -= risk * (1.9 if cooling else 0.9)
             value -= min(4, world.visits[q]) * 1.5
             if q in world.cheese and not (m.get("pocket") or {}).get("cheese"):
                 value += 16

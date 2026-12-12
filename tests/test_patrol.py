@@ -1,5 +1,5 @@
 from escape.world import World
-from escape.patrol import patrol
+from escape.patrol import patrol, exposure
 from escape.game import valid_commands
 
 
@@ -44,3 +44,23 @@ def test_no_patrol_recall_with_three_active_mice():
     a["mice"].pop()
     w.observe(a)
     assert patrol(w, a)["recall"]
+
+
+def test_exposure_prefers_the_blind_side_and_facing_an_opponent():
+    threats = [(409, 18, 1, 0)]
+    assert exposure((405, 18), (1, 0), threats) == 0
+    assert exposure((423, 18), (1, 0), threats) == 0
+    assert 0 < exposure((411, 18), (-1, 0), threats) < exposure((411, 18), (1, 0), threats)
+
+
+def test_occluded_landing_never_overrides_known_wall():
+    a = sample()
+    a["enemy"] = [dict(id="rival", position=[416, 18], hp=25, facing="right", seenBy=["6"])]
+    a["cells"].remove([415, 18])
+    w = World()
+    w.observe(a)
+    assert any("target" in m for m in patrol(w, a)["mice"])
+    a["turnNo"] += 1
+    a["walls"] = [[415, 18]]
+    w.observe(a)
+    assert not any("target" in m for m in patrol(w, a)["mice"])
