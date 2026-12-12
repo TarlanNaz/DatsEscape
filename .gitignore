@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.env*
+*.log
+*.json
+*.jsonl
+local/
+*.key
+*.secret
+.idea/
+.vscode/

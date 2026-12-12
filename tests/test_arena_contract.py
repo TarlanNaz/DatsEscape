@@ -116,6 +116,36 @@ def test_missing_personal_vision_and_empty_arrays_are_optional(tmp_path):
     assert counts["enemy_without_seenBy"] == 1 and counts["frames"] == 2
 
 
+@pytest.mark.parametrize("path", [[], [[2, 0]], [[3, 1]], [[4, 1], [5, 1]]])
+def test_recorded_path_starts_at_mouse_and_stays_inside(tmp_path, path):
+    with pytest.raises(ValueError, match="acceptedPaths"):
+        recording(tmp_path, snapshot(mice=[mouse()], acceptedPaths={"a": path}))
+
+
+@pytest.mark.parametrize("change,field", [
+    ({"requested": 4}, "requested"),
+    ({"position": [2, 2]}, "position"),
+    ({"facing": "right"}, "facing"),
+])
+def test_check_exact_prefix_even_when_distance_is_possible(tmp_path, change, field):
+    first = snapshot(mice=[mouse()], acceptedPaths={"a": [[4, 1], [4, 2], [3, 2]]})
+    move = result(requested=3, steps=2, position=[4, 2], facing="down",
+                  completed=False, reason="spawn")
+    with pytest.raises(ValueError, match=field + " differs from acceptedPaths"):
+        recording(tmp_path, first, snapshot(1, moves=[move | change]))
+
+
+def test_recorded_paths_are_checked_only_across_neighboring_frames(tmp_path):
+    first = snapshot(mice=[mouse()], acceptedPaths={"a": [[4, 1]]})
+    teleported = result(reason="teleport", position=[0, 0], completed=False)
+    counts = recording(tmp_path, first, snapshot(1, moves=[teleported]),
+                       dict(first, turnNo=2), snapshot(3),
+                       dict(first, turnNo=4), snapshot(6, moves=[result(requested=4)]))
+    assert counts["recorded_paths"] == 3
+    assert counts["checked_paths"] == counts["paths_without_result"] == 1
+    assert counts["paths_without_next_frame"] == 1
+
+
 def test_bad_json_does_not_print_data(tmp_path):
     with pytest.raises(ValueError, match="no JSON"):
         audit(tmp_path)

@@ -57,13 +57,24 @@ def check_frame(frame, previous, exits, counts):
         exits.update(map(tuple, frame["evacuationCells"]))
 
     mice = check_entities(frame, position, counts)
+    paths = frame.get("acceptedPaths", {})
+    require(isinstance(paths, dict), "acceptedPaths")
+    for mid, path in paths.items():
+        require(mid in mice and isinstance(path, list) and path, "acceptedPaths")
+        x, y = mice[mid]["position"]
+        for i, step in enumerate(path):
+            position(step, f"acceptedPaths step {i + 1}")
+            require(abs(step[0] - x) + abs(step[1] - y) == 1, f"acceptedPaths step {i + 1}")
+            x, y = step
+        counts["recorded_paths"] += 1
     old = {m["id"]: m for m in previous.get("mice", [])} if previous else None
     if old:
         for mid in mice.keys() & old.keys():
             before, after = old[mid].get("immunityTurns"), mice[mid].get("immunityTurns")
             if before is not None and after is not None and after > before:
                 counts[f"immunity:{before}->{after}"] += 1
-    check_results(frame.get("moves", []), mice, old, exits, counts)
+    previous_paths = previous.get("acceptedPaths", {}) if previous else {}
+    check_results(frame.get("moves", []), mice, old, previous_paths, exits, counts)
 
 
 def check_entities(frame, position, counts):
@@ -103,7 +114,7 @@ def check_entities(frame, position, counts):
     return mice
 
 
-def check_results(moves, mice, old, exits, counts):
+def check_results(moves, mice, old, previous_paths, exits, counts):
     results = set()
     for i, move in enumerate(moves):
         field = f"moves[{i}]"
@@ -137,6 +148,26 @@ def check_results(moves, mice, old, exits, counts):
         if old is not None:
             require(mid in old, field + ".mouseId missing from previous frame")
             check_motion(old[mid], move, field, counts)
+            if mid in previous_paths:
+                check_path(old[mid], move, previous_paths[mid], field)
+                counts["checked_paths"] += 1
+    missing = previous_paths.keys() - results
+    if missing:
+        counts["paths_without_result"] += len(missing)
+
+
+def check_path(mouse, move, path, field):
+    require(move["action"] in ("move", "dash"), field + ".action differs from acceptedPaths")
+    require(move["requested"] == len(path), field + ".requested differs from acceptedPaths")
+    n = move["steps"]
+    if move.get("reason") == "teleport":
+        return
+    end = path[n - 1] if n else mouse["position"]
+    require(move["position"] == end, field + ".position differs from acceptedPaths")
+    if move["action"] == "move" and n:
+        x, y = path[n - 2] if n > 1 else mouse["position"]
+        require(FACING[move["facing"]] == (end[0] - x, end[1] - y),
+                field + ".facing differs from acceptedPaths")
 
 
 def check_motion(mouse, move, field, counts):
@@ -170,6 +201,9 @@ def audit(source):
         except ValueError as exc:
             raise ValueError(f"{path.name}: {exc}") from None
         previous = frame
+    unpaired = counts["recorded_paths"] - counts["checked_paths"] - counts["paths_without_result"]
+    if unpaired:
+        counts["paths_without_next_frame"] = unpaired
     return counts
 
 
