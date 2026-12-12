@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 type Cell = tuple[int, int]
 
 DIRECTIONS = {"up": (0, -1), "right": (1, 0), "down": (0, 1), "left": (-1, 0)}
+BALL_SPEED = 6
 
 
 def neighbors(p):
@@ -37,6 +38,7 @@ class World:
     history: dict = field(default_factory=dict)
     seen: set[Cell] = field(default_factory=set)
     balls: set[Cell] = field(default_factory=set)
+    ball_sightings: list[tuple[int, Cell, Cell]] = field(default_factory=list)
     enemies: set[Cell] = field(default_factory=set)
     previous: dict = field(default_factory=dict)
     previous_paths: dict = field(default_factory=dict)
@@ -92,19 +94,47 @@ class World:
             items.update(dict.fromkeys(current, self.turn))
         self.seen.update(visible)
         self.seen.update(self.walls)
+        self._observe_balls(a.get("traps") or [], visible)
+        return True
+
+    def _ball_path(self, position, direction, steps):
+        x, y = position
+        dx, dy = direction
+        path = [position]
+        for _ in range(steps):
+            if (x + dx, y + dy) in self.walls or not self.inside((x + dx, y + dy)):
+                dx, dy = -dx, -dy
+                if (x + dx, y + dy) in self.walls or not self.inside((x + dx, y + dy)):
+                    break
+            x, y = x + dx, y + dy
+            path.append((x, y))
+        return path
+
+    def _observe_balls(self, traps, visible):
+        previous = self.ball_sightings
+        self.ball_sightings = []
         self.balls = set()
-        for ball in a.get("traps") or []:
+        observed = set()
+        for ball in traps:
             if ball.get("type") != "ball":
                 continue
-            x, y = ball["position"]
-            dx, dy = DIRECTIONS.get(ball.get("facing"), (0, 0))
-            self.balls.add((x, y))
-            for _ in range(6):
-                if (x + dx, y + dy) in self.walls or not self.inside((x + dx, y + dy)):
-                    dx, dy = -dx, -dy
-                x, y = x + dx, y + dy
-                self.balls.add((x, y))
-        return True
+            position = tuple(ball["position"])
+            observed.add(position)
+            direction = DIRECTIONS.get(ball.get("facing"))
+            if direction is None:
+                self.balls.add(position)
+                continue
+            self.ball_sightings.append((self.turn, position, direction))
+            self.balls.update(self._ball_path(position, direction, BALL_SPEED))
+
+        # Replay the last six steps with newly discovered walls. Use only the
+        # next six steps for planning and never extend an unconfirmed forecast.
+        for turn, position, direction in previous:
+            if turn != self.turn - 1:
+                continue
+            path = self._ball_path(position, direction, 2 * BALL_SPEED)[BALL_SPEED:]
+            if path and path[0] not in observed and path[0] not in visible:
+                self.balls.update(path)
 
     def _learn(self, move):
         mid = move["mouseId"]
@@ -125,7 +155,9 @@ class World:
             self.seen.add(blocked)
         if reason in ("teleport", "trap"):
             entrance = path[n - 1] if n else self.previous[mid]
-            if entrance not in self.balls or reason == "teleport":
+            # A surviving trap interruption identifies a hatch even if a
+            # projected ball path happened to overlap this cell.
+            if reason == "teleport" or move.get("alive") is True or entrance not in self.balls:
                 self.traps[entrance] = self.turn
 
     def remember(self, body):
