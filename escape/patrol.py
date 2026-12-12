@@ -105,26 +105,28 @@ def exposure(cell, heading, threats):
     cost = 0
     for ex, ey, vx, vy in threats:
         ox, oy = x - ex, y - ey
-        if abs(ox) + abs(oy) > 11 or ox*vx + oy*vy < 0:
+        d = abs(ox) + abs(oy)
+        if d > 11 or ox*vx + oy*vy < 0:
             continue
         # A mouse directly in front of this opponent can be struck next turn.
-        cost += 3 + 1.5 * (dx*vx + dy*vy)
+        cost += 3 + 1.5 * (dx*vx + dy*vy) + .25 * max(0, 7 - d)
     return cost
 
 
-def sight_value(x, y, dx, dy, rivals):
+def sight_value(x, y, dx, dy, rivals, walls=()):
     """Prefer a view with several follow-up options over a single rival."""
     first = second = 0
     for ex, ey, vx, vy, hp in rivals:
         ox, oy = ex - x, ey - y
         ahead = ox*dx + oy*dy
         d = abs(ox) + abs(oy)
-        if ahead < 0 or d > 13:
+        # A visible rival can still have a wall on the required landing cell.
+        if ahead < 0 or d > 12 or (ex-dx, ey-dy) in walls:
             continue
         alignment = dx*vx + dy*vy
         damage = 50 if alignment == 1 else 20 if alignment == -1 else 30
         score = 9 + damage/5 + 6*(hp <= damage) - .9*abs(d - 5)
-        if ahead > 1:
+        if ahead > 2:
             score += 4
         if ahead == 0:
             score -= 4
@@ -191,16 +193,16 @@ def position(world, m, foes, reserved, directions, ring, center):
                 dist = abs(x - ex) + abs(y - ey)
                 ahead = (ex - x) * dx + (ey - y) * dy
                 if cooling:
-                    value += 1.15 * progress - .6 * abs(dist - 7) + 1.4 * forward
+                    value += .5 * progress - .8 * abs(dist - 9) + 1.1 * forward
                 else:
-                    value += sight_value(x, y, dx, dy, rivals)
-                    value += -.65 * abs(dist - 5) - 3.2 * directions.count(direction)
-                    value += .35 * progress + (2 if ahead >= 0 else 0)
+                    value += sight_value(x, y, dx, dy, rivals, world.walls)
+                    value += -.65 * abs(dist - 5) - 5.2 * directions.count(direction)
+                    value += .2 * progress + (4 if ahead > 0 else 0)
             else:
                 value += 1.5 * progress + 3.5 * forward
             if m.get("immunityTurns", 0) <= 1:
                 risk = exposure(q, (dx, dy), threats)
-                value -= risk * (1.9 if cooling else 0.9)
+                value -= risk * (4.5 if cooling else 0.9)
             value -= min(4, world.visits[q]) * 1.5
             if q in world.cheese and not (m.get("pocket") or {}).get("cheese"):
                 value += 16

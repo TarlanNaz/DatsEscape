@@ -51,6 +51,7 @@ def test_exposure_prefers_the_blind_side_and_facing_an_opponent():
     assert exposure((405, 18), (1, 0), threats) == 0
     assert exposure((423, 18), (1, 0), threats) == 0
     assert 0 < exposure((411, 18), (-1, 0), threats) < exposure((411, 18), (1, 0), threats)
+    assert exposure((411, 18), (-1, 0), threats) > exposure((418, 18), (-1, 0), threats)
 
 
 def test_occluded_landing_never_overrides_known_wall():
@@ -73,6 +74,13 @@ def test_sight_prefers_two_followups_and_ignores_out_of_view():
     assert sight_value(0, 0, -1, 0, rivals) == 0
     assert sight_value(-15, 0, 1, 0, rivals) == 0
     assert score == sight_value(0, 0, 1, 0, rivals[::-1])
+
+
+def test_sight_ignores_blocked_landing_and_out_of_reach():
+    rivals = [(5, 0, 1, 0, 35)]
+    assert sight_value(0, 0, 1, 0, rivals, {(4, 0)}) == 0
+    assert sight_value(-7, 0, 1, 0, rivals) > 0
+    assert sight_value(-8, 0, 1, 0, rivals) == 0
 
 
 def test_joint_assignment_keeps_the_only_observer_free_for_second_target():
