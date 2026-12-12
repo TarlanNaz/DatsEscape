@@ -8,6 +8,8 @@ from math import dist
 from pathlib import Path
 from statistics import median
 
+from .ball_forecast import compare
+
 WINDOW = 5
 
 
@@ -18,6 +20,7 @@ class Frame:
     moves: dict
     balls: list
     cheese: list
+    walls: set
 
     @classmethod
     def read(cls, arena):
@@ -27,6 +30,7 @@ class Frame:
             {m["mouseId"]: m for m in arena.get("moves") or []},
             [t for t in arena.get("traps") or [] if t["type"] == "ball"],
             arena.get("cheese") or [],
+            set(map(tuple, arena.get("walls") or [])),
         )
 
 
@@ -206,7 +210,7 @@ def analyze(arenas):
     return dict(first_turn=frames[0].turn, last_turn=frames[-1].turn, frames=len(frames),
                 totals=totals, follow_turns=WINDOW, injuries=injuries,
                 possible_ball_sightings=evidence, before_trap_death=cheese,
-                cargo=cargo_stats(frames, size))
+                cargo=cargo_stats(frames, size), ball_forecast=compare(frames, size))
 
 
 def main():
