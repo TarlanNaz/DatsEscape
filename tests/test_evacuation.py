@@ -120,6 +120,21 @@ def test_carriers_can_cross_reserved_exit_to_reach_next_one():
     assert second["path"][-2:] == [[5, 1], [6, 1]]
 
 
+def test_equal_length_route_keeps_last_two_moves_around_healing_ally():
+    a = corridor(coins=3, speed=4, evacuationCells=[[5, 5]])
+    a.update(size=[11, 11], cells=[[x, y] for x in range(1, 6) for y in range(1, 6)], walls=[])
+    a["mice"].append(dict(id="b", position=[1, 5], hp=50, speed=4, pocket={"cheese": 1}))
+    w = World()
+    first, ally = decide(a, 71, w)
+    assert ally == {"id": "b", "heal": 1}
+    assert len(first["path"]) == 4 and first["path"][-1] != [1, 5]
+    a["turnNo"] += 1
+    a["mice"][0]["position"] = first["path"][-1]
+    a["mice"][1].update(hp=100, pocket={})
+    a.pop("evacuationCells")
+    assert decide(a, 71, w)[0]["path"][-1] == [5, 5]
+
+
 def test_distant_known_exit_outside_exploration_budget():
     a = corridor(coins=5, evacuationCells=[[80, 80]])
     a.update(size=[161, 161], cells=[[x, y] for x in range(161) for y in range(161)], walls=[])

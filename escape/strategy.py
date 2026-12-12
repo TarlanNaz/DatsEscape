@@ -135,27 +135,31 @@ def reconstruct(parent, goal):
     return path[::-1]
 
 
-def exit_route(world, start, exits, hazards, limit=None):
-    """A* to a free exit. Prefer deeper nodes on ties in wide open areas."""
+def exit_route(world, start, exits, hazards, limit=None, *, speed=None, occupied=()):
+    """A* to a free exit. Break distance ties in favour of a full first move."""
     if not exits:
         return []
-    parent, cost = {start: None}, {start: 0}
-    queue = [(0, 0, start)]
+    parent, cost = {start: None}, {start: (0, False)}
+    queue = [(0, False, 0, start)]
     while queue and len(parent) <= SEARCH_LIMIT:
-        _, neg, p = heappop(queue)
-        if cost[p] != -neg:
+        _, cut, neg, p = heappop(queue)
+        if cost[p] != (-neg, cut):
             continue
         if p in exits:
             return reconstruct(parent, p)
-        d = cost[p] + 1
+        d = 1 - neg
         for q in neighbors(p):
-            if q not in world.floor or q in hazards or cost.get(q, d + 1) <= d:
+            if q not in world.floor or q in hazards:
+                continue
+            # Mice can be crossed. Only the end of this turn is contested.
+            blocked = cut or (d == speed and q in occupied)
+            if q in cost and cost[q] <= (d, blocked):
                 continue
             estimate = d + min(distance(q, end) for end in exits)
             if limit is not None and estimate > limit:
                 continue
-            parent[q], cost[q] = p, d
-            heappush(queue, (estimate, -d, q))
+            parent[q], cost[q] = p, (d, blocked)
+            heappush(queue, (estimate, blocked, -d, q))
     return []
 
 
@@ -180,7 +184,7 @@ def choose(world, mouse, reserved, assigned, scouts, hazards, remaining):
     cheese = (mouse.get("pocket") or {}).get("cheese", 0)
 
     exits = (world.exits & world.floor) - hazards - reserved - world.enemies
-    route = exit_route(world, start, exits, hazards)
+    route = exit_route(world, start, exits, hazards, speed=speed, occupied=reserved | world.enemies)
     # The centre is only an estimate until a reachable exit is known.
     steps = len(route) if route else max(1, distance(start, center))
     urgent = speed > 0 and remaining is not None and remaining <= ceil(steps / speed)
