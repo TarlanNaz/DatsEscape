@@ -1,5 +1,5 @@
 from escape.world import World
-from escape.patrol import patrol, exposure, sight_value
+from escape.patrol import patrol, exposure, sight_value, defensive_turn
 from escape.game import valid_commands
 
 
@@ -73,6 +73,48 @@ def test_sight_prefers_two_followups_and_ignores_out_of_view():
     assert sight_value(0, 0, -1, 0, rivals) == 0
     assert sight_value(-15, 0, 1, 0, rivals) == 0
     assert score == sight_value(0, 0, 1, 0, rivals[::-1])
+
+
+def test_joint_assignment_keeps_the_only_observer_free_for_second_target():
+    a = sample()
+    a["mice"] = a["mice"][:2]
+    a["enemy"] = [
+        dict(id="common", position=[411, 18], hp=20, facing="right", seenBy=["0", "1"]),
+        dict(id="single", position=[414, 18], hp=20, facing="right", seenBy=["1"]),
+    ]
+    w = World()
+    w.observe(a)
+    body = patrol(w, a)
+    assert valid_commands(a, body)
+    assert {m["id"]: m["target"] for m in body["mice"]} == {"0": "common", "1": "single"}
+
+
+def test_prefer_cooling_rival_at_equal_damage():
+    a = sample()
+    a["mice"] = a["mice"][:1]
+    a["enemy"] = [
+        dict(id="ready", position=[411, 18], hp=50, facing="right", seenBy=["0"]),
+        dict(id="cooling", position=[414, 18], hp=50, facing="right", dashCooldown=1, seenBy=["0"]),
+    ]
+    w = World()
+    w.observe(a)
+    body = patrol(w, a)
+    assert valid_commands(a, body)
+    assert body["mice"][0]["target"] == "cooling"
+
+
+def test_defensive_turn_needs_a_threat_and_two_turns_to_cool():
+    a = sample()
+    w = World()
+    w.observe(a)
+    m = dict(a["mice"][0], dashCooldown=2, hp=40)
+    foe = dict(id="foe", position=[404, 18], hp=100, facing="right")
+    assert defensive_turn(w, m, [foe]) == {"facing": "left"}
+    for changed in (dict(dashCooldown=1), dict(immunityTurns=1), dict(facing="left"),
+                    dict(equipment={"armor": 1}), dict(hp=20), dict(hp=60)):
+        assert defensive_turn(w, dict(m, **changed), [foe]) is None
+    for changed in (dict(dashCooldown=1), dict(facing="left"), dict(position=[390, 18])):
+        assert defensive_turn(w, m, [dict(foe, **changed)]) is None
 
 
 def test_limit_allows_leaving_spawn_but_prevents_reentry():

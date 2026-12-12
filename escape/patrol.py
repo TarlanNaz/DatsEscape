@@ -9,39 +9,93 @@ from .world import DIRECTIONS, neighbors
 
 
 def group_dash(world, mice, enemies, reserved):
-    # Score combinations, including partial damage when a second mouse can
-    # follow next turn. Do not spend two commands on the same landing cell.
-    possible = {}
+    # A mouse has at most one landing cell per visible target. Keep alternatives
+    # for the same landing: a shorter route can belong to a mouse needed elsewhere.
+    choices = {}
     ring = (min(world.size) - 1) / 2 - 17.5
-    for mouse in mice:
+    landings = {}
+    for i, mouse in enumerate(mice):
         for foe, damage, end, cmd in dash_choices(world, mouse, enemies, reserved,
                                                   protect_cargo=False, ring=ring):
-            options = possible.setdefault(foe["id"], (foe["hp"], {}))[1]
-            if end not in options or len(cmd["path"]) < len(options[end][1]["path"]):
-                options[end] = damage, cmd
-    offers = []
-    for foe_id, (hp, choices) in possible.items():
-        for count in range(1, len(choices) + 1):
-            for subset in combinations(choices.items(), count):
-                damage = sum(pair[0] for _, pair in subset)
-                used = sum(len(pair[1]["path"]) - 1 for _, pair in subset)
-                if damage >= hp:
-                    rank = (1, -count, min(damage - hp, 10), -used)
-                else:
-                    rank = (0, damage / hp, damage, -used)
-                offers.append((rank, foe_id, subset))
-    hits, targeted = {}, set()
-    for rank, foe_id, subset in sorted(offers, key=lambda x: x[0], reverse=True):
-        if foe_id in targeted:
-            continue
-        if any(cmd["id"] in hits or (end in reserved and end != world.previous[cmd["id"]])
-               for end, (_, cmd) in subset):
-            continue
-        targeted.add(foe_id)
-        for end, (_, cmd) in subset:
-            hits[cmd["id"]] = cmd
-            reserved.add(end)
+            choices.setdefault(foe["id"], (foe, []))[1].append((1 << i, damage, end, cmd))
+            landings.setdefault(end, set()).add(foe["id"])
+
+    # Use one bit per mouse and one per landing disputed by different targets.
+    disputed = {end: 1 << (len(mice) + i) for i, (end, rivals) in enumerate(landings.items())
+                if len(rivals) > 1}
+    plans = {0: (0, ())}
+    for foe, options in choices.values():
+        hp = foe["hp"]
+        # A target that can dash often escapes unharmed in recorded turns.
+        # This is a relative weight, not a rule.
+        chance = 1.0 if foe.get("dashCooldown") else .76
+        earlier = list(plans.items())
+        for count in range(1, min(4, len(options)) + 1):
+            for subset in combinations(options, count):
+                ends = {v[2] for v in subset}
+                if len(ends) != count:
+                    continue
+                damage = sum(v[1] for v in subset)
+                if count > 1 and damage - min(v[1] for v in subset) >= hp:
+                    continue
+                mask = sum(v[0] for v in subset) | sum(disputed.get(p, 0) for p in ends)
+                used = sum(len(v[3]["path"]) - 1 for v in subset)
+                value = min(damage, hp) + (100 if damage >= hp else 10 * damage / hp)
+                if 20 * count >= hp:
+                    value += 18
+                value = chance * value - .35 * used
+                for busy, (score, selected) in earlier:
+                    if busy & mask:
+                        continue
+                    key = mask | busy
+                    if score + value > plans.get(key, (0,))[0]:
+                        plans[key] = (score + value, selected + subset)
+        # Bound work in crowded corridors with many contested cells.
+        if len(plans) > 256:
+            plans = dict(sorted(plans.items(), key=lambda p: p[1][0], reverse=True)[:256])
+    hits = {}
+    for _, _, end, cmd in max(plans.values(), key=lambda p: p[0])[1]:
+        hits[cmd["id"]] = cmd
+        reserved.add(end)
     return hits
+
+
+def defensive_turn(world, mouse, foes):
+    """Turn before hits when an ordinary move would come too late."""
+    # Save the turn for movement unless turning can prevent a single fatal hit.
+    if (mouse.get("dashCooldown", 0) <= 1 or mouse.get("immunityTurns")
+            or (mouse.get("equipment") or {}).get("armor") or not 20 < mouse["hp"] <= 50):
+        return None
+    x, y = mouse["position"]
+    if (x, y) in world.balls:
+        return None
+    threats = []
+    for foe in foes:
+        if foe.get("dashCooldown"):
+            continue
+        vx, vy = DIRECTIONS[foe["facing"]]
+        ex, ey = foe["position"]
+        dx, dy = x - ex, y - ey
+        d = abs(dx - vx) + abs(dy - vy)
+        if dx*vx + dy*vy < 0 or d > 11 or (x-vx, y-vy) in world.walls:
+            continue
+        threats.append((vx, vy, 1 / (d + 4)))
+    if not threats:
+        return None
+
+    def cost(facing):
+        dx, dy = DIRECTIONS[facing]
+        total = 0
+        for vx, vy, weight in threats:
+            alignment = dx*vx + dy*vy
+            damage = 50 if alignment == 1 else 20 if alignment == -1 else 30
+            total += weight * (damage + 40 * (damage >= mouse["hp"]))
+        return total
+
+    best = min(DIRECTIONS, key=cost)
+    if cost(mouse["facing"]) - cost(best) >= 3:
+        return {"facing": best}
+    return None
 
 
 def exposure(cell, heading, threats):
@@ -193,7 +247,8 @@ def patrol(world, arena):
                 and tuple(m["position"]) not in world.balls):
             action = {"heal": 1}
         else:
-            action = position(world, m, enemies, reserved, directions, ring, center)
+            action = (defensive_turn(world, m, enemies)
+                      or position(world, m, enemies, reserved, directions, ring, center))
         if action:
             body["mice"].append({"id": m["id"], **action})
     return body
